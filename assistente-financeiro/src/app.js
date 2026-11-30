@@ -1,0 +1,244 @@
+export function createApp(React, html, api, rules) {
+  const { useState, useEffect, useCallback } = React;
+  const TB = ["profiles", "cards", "transactions", "pockets", "pocket_moves", "shopping_items"];
+  const pad = n => String(n).padStart(2, "0");
+  const brl = n => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(+n || 0);
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+  const addM = (s, k) => { const [y, m, d] = s.split("-").map(Number); const l = new Date(y, m + k, 0).getDate(), t = new Date(y, m - 1 + k, 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(Math.min(d, l))}`; };
+  const ym = s => String(s || "").slice(0, 7);
+  const sum = (a, f = x => x) => a.reduce((s, x) => s + (+f(x) || 0), 0);
+  const addD = (s, k) => { const [y, m, d] = s.split("-").map(Number), t = new Date(y, m - 1, d + k); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
+  const dt = s => s ? String(s).split("-").reverse().join("/") : "—";
+  const bar = (v, mx) => html`<div class="p"><i style=${{ width: Math.min(100, mx ? 100 * v / mx : 0) + "%" }}></i></div>`;
+
+  // ===== Impostos (estimativas, regras em rules.js) =====
+  const inss = b => { let p = 0, t = 0; for (const [l, a] of rules.inss) { if (b > p) t += (Math.min(b, l) - p) * a; p = l; } return t; };
+  const irrf = (b, dep) => {
+    if (b <= rules.isento) return 0;
+    const base = b - inss(b) - dep * rules.dep, [, a, dd] = rules.irrf.find(f => base <= f[0]);
+    let ir = Math.max(0, base * a - dd);
+    if (b <= rules.redutorAte) ir = Math.max(0, ir - Math.max(0, rules.redutorA - rules.redutorB * b));
+    return ir;
+  };
+  const salario = p => {
+    const b = +p.bruto || 0, dp = +p.dependentes || 0;
+    if ((p.regime || "CLT") === "CLT") {
+      const i = inss(b), r = irrf(b, dp), pc = x => b * (+x || 0) / 100, vt = pc(p.vt_pct), vr = pc(p.vr_pct), va = pc(p.va_pct), o = +p.descontos || 0;
+      const liq = b - i - r - vt - vr - va - o, f = b * 4 / 3, fl = f - inss(f) - irrf(f, dp), ad = fl - (b - i - r), l13 = b - i - r;
+      const split = p.pagamento_dividido === "sim", vale = split ? pc(p.vale_pct) : 0;
+      return { b, liq, vale, sal: liq - vale, split, ad, l13, lines: [["INSS", i], ["IRRF", r], ["Desconto de VT", vt], ["Desconto de VR", vr], ["Desconto de VA", va], ["Outros descontos", o]],
+        ex: [["Férias líquidas (est.)", fl], ["Adicional de 1/3 (líquido, est.)", ad], ["13º 1ª parcela", b / 2], ["13º 2ª parcela (est.)", l13 - b / 2]] };
+    }
+    const t = b * (+p.imposto_pct || 0) / 100, dsp = +p.despesas_prof || 0, rs = Math.max(0, b - t - dsp) * (+p.reserva_pct || 0) / 100, liq = b - t - dsp - rs;
+    return { b, liq, vale: 0, sal: liq, split: false, ad: 0, l13: 0, lines: [["Impostos", t], ["Despesas profissionais", dsp], ["Reserva financeira", rs]], ex: [] };
+  };
+  // Previsões que entram no saldo livre do mês em que são recebidas: 1/3 das férias (até 2 dias antes) e 13º (30/11 e 20/12)
+  const extras = (p, mo) => {
+    if (!p || (p.regime || "CLT") !== "CLT" || !(+p.bruto)) return [];
+    const s = salario(p), o = [], y = mo.slice(0, 4), m = mo.slice(5);
+    if (p.ferias_inicio) { const dd = addD(p.ferias_inicio, -2); if (ym(dd) === mo) o.push(["Adicional de 1/3 das férias", s.ad, dd]); }
+    if (m === "11") o.push(["13º salário (1ª parcela)", s.b / 2, y + "-11-30"]);
+    if (m === "12") o.push(["13º salário (2ª parcela)", s.l13 - s.b / 2, y + "-12-20"]);
+    return o;
+  };
+  // Regras de saldo: limite não é saldo; caixinha não é gasto; fatura paga é liquidação
+  const calc = d => {
+    const mo = today().slice(0, 7), tx = d.transactions, p = d.profiles[0], s = p ? salario(p) : null;
+    const pend = tx.filter(t => t.status === "pending" && t.tipo === "expense" && ym(t.data) <= mo);
+    const bank = p ? +p.saldo_geral || 0 : 0, res = sum(d.pockets, x => x.saldo);
+    const bills = sum(pend.filter(t => !t.card_id), t => t.valor), fat = sum(pend.filter(t => t.card_id), t => t.valor);
+    const pv = extras(p, mo).filter(e => today() <= e[2]), prev = sum(pv, e => e[1]);
+    return { liq: s ? s.liq : 0, s, bank, res, bills, fat, pv, prev, pend, free: bank - res - bills - fat + prev, spent: sum(tx.filter(t => t.tipo === "expense" && ym(t.data) === mo), t => t.valor) };
+  };
+  const byCat = (tx, mo) => { const o = {}; tx.filter(t => t.tipo === "expense" && ym(t.data) === mo).forEach(t => { const c = t.categoria || "Sem categoria"; o[c] = (o[c] || 0) + +t.valor; }); return o; };
+
+  const debit = async (d, v) => { const p = d.profiles[0]; if (p) await api.update("profiles", p.id, { saldo_geral: (+p.saldo_geral || 0) - v }); };
+  function useData() {
+    const [d, setD] = useState(null);
+    const load = useCallback(async () => { try { const o = {}; for (const t of TB) o[t] = await api.list(t); setD(o); } catch (e) { setD({ err: e.message || String(e) }); } }, []);
+    useEffect(() => { load(); }, []);
+    return [d, load];
+  }
+  const opts = (d, o) => typeof o === "string" ? d[o.slice(1)].map(x => [x.id, x.nome]) : o.map(x => Array.isArray(x) ? x : [x, x]);
+  const isSel = t => Array.isArray(t) || String(t)[0] === "@";
+  function Field({ f: [k, l, t], v, set, d }) {
+    return html`<label>${l}${isSel(t)
+      ? html`<select value=${v[k] ?? ""} onChange=${e => set({ ...v, [k]: e.target.value })}><option value="">—</option>${opts(d, t).map(([a, b]) => html`<option key=${a} value=${a}>${b}</option>`)}</select>`
+      : html`<input type=${t === "d" ? "date" : t === "m" || t === "n" ? "number" : "text"} step="any" value=${v[k] ?? ""} onChange=${e => set({ ...v, [k]: e.target.value })}/>`}</label>`;
+  }
+  const clean = (fields, v) => { const r = {}; fields.forEach(([k, , t]) => { const x = v[k]; r[k] = x === "" || x == null ? null : (t === "m" || t === "n") ? +x : x; }); return r; };
+
+  function Crud({ table, f, rows, d, reload, defaults = {}, ins, ra }) {
+    const [v, setV] = useState(defaults), [eid, setE] = useState(null), [cd, setCd] = useState(null);
+    const show = (t, x) => t === "m" ? brl(x) : t === "d" ? dt(x) : isSel(t) ? (opts(d, t).find(o => o[0] === x) || [0, x ?? "—"])[1] : (x ?? "—");
+    const save = async e => {
+      e.preventDefault(); const r = clean(f, v);
+      if (eid) await api.update(table, eid, r); else { await api.insert(table, ins ? { ...r, ...ins } : r); }
+      setV(defaults); setE(null); reload();
+    };
+    const del = async id => { if (cd !== id) return setCd(id); await api.remove(table, id); setCd(null); reload(); };
+    return html`<div><form class=${"c form" + (eid ? " ed" : "")} onSubmit=${save}><h2 class="fh">${eid ? "Editando registro" : "Novo registro"}</h2>${f.map(x => html`<${Field} key=${x[0]} f=${x} v=${v} set=${setV} d=${d}/>`)}
+      <button class="b">${eid ? "Salvar edição" : "Adicionar"}</button>${eid && html`<button type="button" class="b o" onClick=${() => { setV(defaults); setE(null); }}>Cancelar</button>`}</form>
+      <div class="c sc"><h2>Registros salvos (${rows.length})</h2><table class="t rs"><thead><tr>${f.map(([k, l]) => html`<th key=${k}>${l}</th>`)}<th></th></tr></thead>
+      <tbody>${rows.map(r => html`<tr key=${r.id}>${f.map(([k, l, t]) => html`<td key=${k} data-l=${l}>${show(t, r[k])}</td>`)}<td class="ac">${ra && ra(r)}
+        <button class="b o s" onClick=${() => { setV(r); setE(r.id); window.scrollTo(0, 0); }}>Editar</button>
+        <button class="b o s" onClick=${() => del(r.id)}>${cd === r.id ? "Confirmar?" : "Excluir"}</button></td></tr>`)}</tbody></table>
+      ${!rows.length && html`<p class="m empty">Nenhum registro ainda. Use o formulário acima.</p>`}</div></div>`;
+  }
+  const Row = (l, v) => html`<div class="r"><span>${l}</span><b>${v}</b></div>`;
+
+  // ===== Páginas =====
+  const Chip = ({ on, onClick, children }) => html`<button type="button" class=${"chip" + (on ? " a" : "")} onClick=${onClick}>${children}</button>`;
+  function Dash({ d }) {
+    const c = calc(d), p = d.profiles[0], s = c.s, mo = today().slice(0, 7), [fl, setFl] = useState({}), [k, setK] = useState(0);
+    const K = (l, v, h) => html`<div class="c"><div class="m">${l}</div><div class="k">${brl(v)}</div><div class="m">${h}</div></div>`;
+    const by = f => sum(c.pend.filter(t => (t.fonte || "salario") === f), t => t.valor);
+    const dia = x => "Dia " + (x || "—");
+    const pd = !s ? [] : s.split ? [[dia(p.vale_dia) + " · Vale", s.vale, by("vale")], [dia(p.recebimento_dia) + " · Salário", s.sal, by("salario")]] : [[dia(p.recebimento_dia) + " · Salário", s.liq, by("salario") + by("vale")]];
+    const pb = x => sum(c.pend.filter(t => x(t)), t => t.valor);
+    const next = d.transactions.filter(t => t.status === "pending" && t.tipo !== "card_settlement").sort((x, y) => x.data < y.data ? -1 : 1).slice(0, 6);
+    const cats = [...new Set(d.transactions.filter(t => t.tipo === "expense" && t.categoria).map(t => t.categoria))];
+    const G = [["nat", "Natureza", ["Fixo", "Variável"].map(x => [x, x])], ["st", "Status", [["pending", "Pendente"], ["paid", "Pago"]]], ["fonte", "Pagar com", [["vale", "Vale"], ["salario", "Salário"]]],
+      ["cat", "Categoria", cats.map(x => [x, x])], ["cd", "Cartão", d.cards.map(x => [x.id, x.nome])]];
+    const K2 = { nat: "natureza", st: "status", fonte: "fonte", cat: "categoria", cd: "card_id" };
+    const tog = (g, v) => { const x = fl[g] || []; setFl({ ...fl, [g]: x.includes(v) ? x.filter(y => y !== v) : [...x, v] }); };
+    const mf = ym(addM(mo + "-01", k)), nome = (l, id) => (l.find(x => x.id === id) || {}).nome;
+    const rows = d.transactions.filter(t => t.tipo === "expense" && ym(t.data) === mf && G.every(([g]) => !(fl[g] || []).length || fl[g].includes(t[K2[g]] || (g === "fonte" ? "salario" : null)))).sort((x, y) => x.data < y.data ? -1 : 1);
+    return html`<h1>Visão Geral</h1><p class="m">Mês atual · renda, férias e 13º são estimativas</p>
+      <div class="hero"><div><div class="m">Saldo livre para gastar</div><div class=${"big" + (c.free < 0 ? " neg" : "")}>${brl(c.free)}</div><div class="m">Saldo geral − caixinhas − contas − faturas${c.prev ? " + previsto do mês" : ""}</div></div>
+        <div class="hrow"><div><span class="m">Saldo geral</span><b>${brl(c.bank)}</b></div><div><span class="m">Guardado</span><b>${brl(c.res)}</b></div><div><span class="m">Previsto no mês</span><b>${brl(c.prev)}</b></div></div></div>
+      <h2 class="sec">Resumo do mês</h2><div class="g">${K("Renda líquida (est.)", c.liq, p ? "Calculada em Minha conta" : "Cadastre em Minha conta")}${K("Gastos do mês", c.spent, "Sem caixinhas nem fatura paga")}${K("Contas pendentes", c.bills, "Fora do cartão")}${K("Faturas abertas", c.fat, "Limite não é saldo")}</div>
+      <h2 class="sec">Pagamentos e vencimentos</h2><div class="g2"><div class="c"><h2>Quanto pagar em cada dia de pagamento</h2>${!s ? html`<p class="m">Cadastre o vínculo em Minha conta.</p>` : pd.map(([l, rec, pag]) => html`<div class="pd" key=${l}><div class="r" style=${{ border: 0, padding: 0 }}><b>${l}</b><span>sobra <b class=${rec - pag < 0 ? "neg" : "pos"}>${brl(rec - pag)}</b></span></div><div class="m">Recebe ${brl(rec)} · a pagar ${brl(pag)}</div></div>`)}</div>
+        <div class="c"><h2>A pagar por cartão</h2>${d.cards.map(x => Row("Fatura " + x.nome, brl(pb(t => t.card_id === x.id))))}${Row("Contas fora do cartão", brl(c.bills))}${!d.cards.length && html`<p class="m">Cadastre seus cartões na aba Cartões.</p>`}</div>
+        ${c.pv.length > 0 && html`<div class="c"><h2>Previsto a receber no mês</h2>${c.pv.map(e => Row(e[0] + " · " + dt(e[2]), brl(e[1])))}<p class="m">Já somado ao saldo livre.</p></div>`}
+        <div class="c"><h2>Próximos vencimentos</h2>${next.map(t => html`<div class="r" key=${t.id}><span>${t.descricao}<span class="m"> · ${dt(t.data)}</span></span><b>${brl(t.valor)}</b></div>`)}${!next.length && html`<p class="m">Nada pendente.</p>`}</div></div>
+      <div class="c"><h2>Filtrar gastos</h2><p class="m">Toque nos filtros para combinar vários; a soma dos resultados é automática.</p><div class="r" style=${{ border: 0, padding: "0 0 10px" }}><button class="b o s" onClick=${() => setK(k - 1)}>Mês anterior</button><b>${mf.slice(5)}/${mf.slice(0, 4)}</b><button class="b o s" onClick=${() => setK(k + 1)}>Próximo mês</button></div>
+        ${G.filter(g => g[2].length).map(([g, l, o]) => html`<div key=${g}><div class="m">${l}</div><div class="chips">${o.map(([v, n]) => html`<${Chip} key=${v} on=${(fl[g] || []).includes(v)} onClick=${() => tog(g, v)}>${n}<//>`)}</div></div>`)}
+        <div class="r" style=${{ borderTop: "1px solid var(--ln)" }}><span>${rows.length} gasto(s) · soma automática</span><span class="tot">${brl(sum(rows, t => t.valor))}</span></div>
+        ${Object.values(fl).some(x => x.length) && html`<button class="b o s" onClick=${() => setFl({})}>Limpar filtros</button>`}
+        <div class="sc"><table class="t rs"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Origem</th><th>Pagar com</th><th>Status</th><th>Valor</th></tr></thead><tbody>${rows.map(t => html`<tr key=${t.id}><td data-l="Data">${dt(t.data)}</td><td data-l="Descrição">${t.descricao}</td><td data-l="Categoria">${t.categoria || "—"}</td><td data-l="Origem">${nome(d.cards, t.card_id) || "—"}</td><td data-l="Pagar com">${t.fonte === "vale" ? "Vale" : "Salário"}</td><td data-l="Status">${t.status === "paid" ? "Pago" : "Pendente"}</td><td data-l="Valor">${brl(t.valor)}</td></tr>`)}</tbody></table>${!rows.length && html`<p class="m empty">Nenhum gasto com esses filtros.</p>`}</div></div>`;
+  }
+  function Rm({ table, id, reload, what }) {
+    const [c, setC] = useState(false);
+    return html`<button class=${"b s" + (c ? "" : " o")} onClick=${async () => { if (!c) return setC(true); await api.remove(table, id); reload(); }}>${c ? "Confirmar remoção" : "Remover " + what}</button>`;
+  }
+  const CF = [["nome", "Cartão"], ["limite", "Limite", "m"], ["fechamento", "Dia de fechamento", "n"], ["vencimento", "Dia de vencimento", "n"]];
+  function Contas({ d, reload }) {
+    const mo = today().slice(0, 7), fat = c => d.transactions.filter(t => t.card_id === c.id && t.status === "pending" && ym(t.data) <= mo);
+    return html`<h1>Cartões</h1><p class="m">Cadastrou algo errado? Use Remover (ou Editar na tabela). Lançamentos ligados ficam sem cartão.</p>
+      <h2>Faturas</h2><div class="g">${d.cards.map(c => { const f = sum(fat(c), t => t.valor); return html`<div class="c" key=${c.id}><b>${c.nome}</b><div class="k">${brl(f)}</div>
+        <div class="m">Fatura aberta · fecha dia ${c.fechamento || "—"} · vence dia ${c.vencimento || "—"}</div>${bar(f, c.limite)}<div class="m">Limite ${brl(c.limite)} (não é saldo)</div><${Rm} table="cards" id=${c.id} reload=${reload} what="cartão"/></div>`; })}</div>
+      <h2>Cartões</h2><${Crud} table="cards" f=${CF} rows=${d.cards} d=${d} reload=${reload}/>`;
+  }
+  const FO = d => { const s = d.profiles[0] && (d.profiles[0].regime || "CLT") === "CLT" && d.profiles[0].pagamento_dividido === "sim"; return ["fonte", "Pagar com", s ? [["vale", "Vale (1º pagamento)"], ["salario", "Salário (2º pagamento)"]] : [["salario", "Salário"]]]; };
+  const GF = d => [["descricao", "Descrição"], ["valor", "Valor", "m"], ["natureza", "Natureza", ["Fixo", "Variável"]], ["categoria", "Categoria"], ["data", "Data", "d"], ["card_id", "Cartão", "@cards"], FO(d)];
+  function Gastos({ d, reload }) {
+    const rows = d.transactions.filter(t => t.tipo === "expense" && !t.group_id).sort((x, y) => x.data < y.data ? 1 : -1);
+    const pay = async t => { await api.update("transactions", t.id, { status: "paid" }); await debit(d, t.valor); reload(); };
+    return html`<h1>Gastos</h1><p class="m">Registre cada gasto. Ao tocar em Pagar, o valor sai do Saldo geral e deixa de contar como pendente.</p>
+      <${Crud} table="transactions" f=${GF(d)} rows=${rows} d=${d} reload=${reload} defaults=${{ natureza: "Variável", data: today(), fonte: "salario" }} ins=${{ tipo: "expense", status: "pending", recorrencia: "none" }}
+      ra=${t => t.status === "pending" ? html`<button class="b s" onClick=${() => pay(t)}>Pagar</button>` : html`<span class="m">Pago</span>`}/>`;
+  }
+  const PP = d => [["descricao", "Compra"], ["total", "Valor total", "m"], ["n", "Parcelas", "n"], ["data", "1ª parcela", "d"], ["categoria", "Categoria"], ["card_id", "Cartão", "@cards"], FO(d)];
+  function Parc({ d, reload }) {
+    const [v, setV] = useState({ data: today(), n: 2, fonte: "salario" }), par = d.transactions.filter(t => t.group_id), gs = {};
+    par.forEach(t => (gs[t.group_id] = gs[t.group_id] || []).push(t));
+    const G = Object.values(gs).map(a => a.sort((x, y) => x.parcela_no - y.parcela_no));
+    const add = async e => {
+      e.preventDefault(); const n = Math.floor(+v.n), tot = +v.total; if (!n || !tot || !v.descricao) return;
+      const gid = crypto.randomUUID(), pv = Math.round(tot / n * 100) / 100;
+      await api.insert("transactions", [...Array(n)].map((_, i) => ({ descricao: `${v.descricao} (${i + 1}/${n})`, valor: pv, tipo: "expense", natureza: "Variável", categoria: v.categoria || null, data: addM(v.data, i), status: "pending", recorrencia: "none", card_id: v.card_id || null, fonte: v.fonte || "salario", group_id: gid, parcela_no: i + 1, parcela_total: n })));
+      setV({ data: today(), n: 2, fonte: "salario" }); reload();
+    };
+    const next = async t => { await api.update("transactions", t.id, { status: "paid" }); await debit(d, t.valor); reload(); };
+    const delG = async a => { for (const t of a) await api.remove("transactions", t.id); reload(); };
+    const mo = today().slice(0, 7), fut = [...Array(12)].map((_, i) => { const m = ym(addM(mo + "-01", i)); return [m, sum(par.filter(t => t.status === "pending" && ym(t.data) === m), t => t.valor)]; }), mx = Math.max(1, ...fut.map(x => x[1]));
+    return html`<h1>Compras parceladas</h1><p class="m">As parcelas são geradas automaticamente, uma por mês.</p>
+      <form class="c form" onSubmit=${add}><h2 class="fh">Nova compra parcelada</h2>${PP(d).map(x => html`<${Field} key=${x[0]} f=${x} v=${v} set=${setV} d=${d}/>`)}<button class="b">Gerar parcelas</button></form>
+      <div class="g"><div class="c"><div class="m">Total a pagar</div><div class="k">${brl(sum(par.filter(t => t.status === "pending"), t => t.valor))}</div></div></div>
+      ${G.map(a => { const paid = a.filter(t => t.status === "paid").length, nx = a.find(t => t.status === "pending");
+        return html`<div class="c" key=${a[0].group_id}><div class="r" style=${{ border: 0, padding: 0 }}><b>${a[0].descricao.replace(/ \(\d+\/\d+\)$/, "")}</b><span>${paid}/${a.length} pagas · restam ${brl(sum(a.filter(t => t.status === "pending"), t => t.valor))}</span></div>${bar(paid, a.length)}
+        <div class="ac">${nx && html`<button class="b s" onClick=${() => next(nx)}>Pagar parcela ${nx.parcela_no} (${dt(nx.data)})</button>`}<button class="b o s" onClick=${() => delG(a)}>Excluir compra</button></div></div>`; })}
+      <div class="c"><h2>Comprometimento futuro</h2><div class="bars">${fut.map(([m, x]) => html`<div key=${m}><i style=${{ height: 150 * x / mx + "px", background: "#2563eb" }}></i><div class="m">${m.slice(5)}/${m.slice(2, 4)}</div><div>${Math.round(x)}</div></div>`)}</div></div>`;
+  }
+  const PK = [["nome", "Caixinha"], ["meta", "Meta", "m"], ["saldo", "Saldo", "m"], ["prazo", "Prazo", "d"]];
+  function Cx({ d, reload }) {
+    const [m, setM] = useState({});
+    const mv = async s => {
+      const p = d.pockets.find(x => x.id === m.pocket_id), val = +m.valor; if (!p || !val || (s < 0 && val > p.saldo)) return;
+      await api.insert("pocket_moves", { pocket_id: p.id, valor: s * val, data: today() }); await api.update("pockets", p.id, { saldo: +p.saldo + s * val }); setM({}); reload();
+    };
+    return html`<h1>Caixinhas</h1><p class="m">Depósitos e retiradas não contam como gasto.</p>
+      <div class="g">${d.pockets.map(p => html`<div class="c" key=${p.id}><b>${p.nome}</b><div class="k">${brl(p.saldo)}</div>${bar(p.saldo, p.meta)}<div class="m">Meta ${brl(p.meta)} · prazo ${dt(p.prazo)}</div></div>`)}</div>
+      <div class="c form"><h2 class="fh">Depositar ou retirar</h2><${Field} f=${["pocket_id", "Caixinha", "@pockets"]} v=${m} set=${setM} d=${d}/><${Field} f=${["valor", "Valor", "m"]} v=${m} set=${setM} d=${d}/>
+      <button class="b" onClick=${() => mv(1)}>Depositar</button><button class="b o" onClick=${() => mv(-1)}>Retirar</button></div>
+      <${Crud} table="pockets" f=${PK} rows=${d.pockets} d=${d} reload=${reload}/>
+      <div class="c"><h2>Movimentações</h2>${d.pocket_moves.slice(-8).reverse().map(x => Row(`${(d.pockets.find(p => p.id === x.pocket_id) || {}).nome || "—"} · ${dt(x.data)}`, (x.valor > 0 ? "+ " : "− ") + brl(Math.abs(x.valor))))}${!d.pocket_moves.length && html`<p class="m">Sem movimentações.</p>`}</div>`;
+  }
+  const LF = [["nome", "Item"], ["finalidade", "Para o que vai ser"], ["valor", "Valor", "m"]];
+  function Lista({ d, reload }) {
+    const rows = d.shopping_items, g = {};
+    rows.forEach(x => { const q = x.finalidade || "Sem finalidade"; g[q] = (g[q] || 0) + +x.valor; });
+    return html`<h1>Lista de compras</h1><p class="m">Anote o item, para o que vai ser e o valor. O total é somado automaticamente.</p>
+      <div class="c"><div class="m">Total que vou gastar</div><div class="k">${brl(sum(rows, x => x.valor))}</div><div class="m">${rows.length} item(ns)</div></div>
+      <${Crud} table="shopping_items" f=${LF} rows=${rows} d=${d} reload=${reload}/>
+      ${Object.keys(g).length > 1 && html`<div class="c"><h2>Total por finalidade</h2>${Object.entries(g).map(([q, v]) => Row(q, brl(v)))}</div>`}`;
+  }
+  function Rel({ d }) {
+    const mo = today().slice(0, 7), ms = [...Array(6)].map((_, i) => ym(addM(mo + "-01", i - 5))), liq = d.profiles[0] ? salario(d.profiles[0]).liq : 0;
+    const g = (m, tp) => sum(d.transactions.filter(t => t.tipo === tp && ym(t.data) === m), t => t.valor), ent = m => liq + g(m, "income"), sai = m => g(m, "expense");
+    const mx = Math.max(1, ...ms.map(m => Math.max(ent(m), sai(m)))), cats = Object.entries(byCat(d.transactions, mo)).sort((a, b) => b[1] - a[1]);
+    return html`<h1>Relatório mensal</h1><p class="m">Entradas = renda líquida estimada</p>
+      <div class="g"><div class="c"><div class="m">Entradas</div><div class="k pos">${brl(ent(mo))}</div></div><div class="c"><div class="m">Saídas</div><div class="k">${brl(sai(mo))}</div></div><div class="c"><div class="m">Sobra do mês</div><div class="k">${brl(ent(mo) - sai(mo))}</div></div></div>
+      <div class="c"><h2>Entradas x gastos (6 meses)</h2><div class="bars">${ms.map(m => html`<div key=${m}><i style=${{ height: 150 * ent(m) / mx + "px", background: "#2563eb" }}></i><i style=${{ height: 150 * sai(m) / mx + "px", background: "#6d28d9" }}></i><div class="m">${m.slice(5)}/${m.slice(2, 4)}</div></div>`)}</div><p class="m">Azul: entradas · Roxo: gastos</p></div>
+      <div class="c"><h2>Gastos por categoria</h2>${cats.map(([c, x]) => html`<div key=${c}><div class="r" style=${{ border: 0, padding: 0 }}><span>${c}</span><span>${brl(x)}</span></div>${bar(x, cats[0][1])}</div>`)}${!cats.length && html`<p class="m">Sem gastos no mês.</p>`}</div>`;
+  }
+  const PF = [["regime", "Vínculo", ["CLT", "PJ", "Autônomo"]], ["empresa", "Empresa / cliente"], ["admissao", "Admissão ou início", "d"], ["bruto", "Salário bruto / faturamento mensal", "m"], ["saldo_geral", "Saldo geral (total do seu dinheiro hoje)", "m"],
+    ["pagamento_dividido", "Receber salário dividido?", [["nao", "Não, pagamento único"], ["sim", "Sim: vale + salário"]]], ["vale_dia", "Dia do vale (1º pagamento)", "n"], ["vale_pct", "Vale: % do salário bruto", "n"],
+    ["recebimento_dia", "Dia do salário (2º pagamento, com descontos)", "n"], ["vt_pct", "Desconto de VT (%)", "n"], ["vr_pct", "Desconto de VR (%)", "n"], ["va_pct", "Desconto de VA (%)", "n"], ["descontos", "Outros descontos (R$)", "m"], ["dependentes", "Dependentes", "n"],
+    ["ferias_inicio", "Início das férias", "d"], ["ferias_fim", "Fim das férias", "d"], ["imposto_pct", "Imposto PJ/autônomo (%)", "n"], ["despesas_prof", "Despesas profissionais", "m"], ["reserva_pct", "Reserva financeira (%)", "n"]];
+  function Conta({ d, reload, user, go }) {
+    const p = d.profiles[0], [v, setV] = useState(p || { regime: "CLT", pagamento_dividido: "nao", vale_pct: 40 }), [ok, setOk] = useState(false), s = salario(v), clt = (v.regime || "CLT") === "CLT", dv = v.pagamento_dividido === "sim";
+    const vis = { pagamento_dividido: clt, vale_dia: clt && dv, vale_pct: clt && dv, vt_pct: clt, vr_pct: clt, va_pct: clt, descontos: clt, dependentes: clt, imposto_pct: !clt, despesas_prof: !clt, reserva_pct: !clt };
+    const save = async e => { e.preventDefault(); const r = clean(PF, v); if (p) await api.update("profiles", p.id, r); else await api.insert("profiles", r); setOk(true); await reload(); if (!p) go("dash"); };
+    return html`<h1>Minha conta</h1><p class="m">${user && user.email} · vínculo, salário, férias e 13º · <b>valores estimados</b></p>
+      ${!p && html`<div class="c"><b>Bem-vindo(a)!</b> Preencha seu vínculo empregatício para calcular salário líquido, férias e 13º. Depois é só salvar.</div>`}
+      <form class="c form" onSubmit=${save}><h2 class="fh">Dados do vínculo e do salário</h2>${PF.filter(x => vis[x[0]] !== false).map(x => html`<${Field} key=${x[0]} f=${x} v=${v} set=${setV} d=${d}/>`)}<button class="b">${p ? "Salvar" : "Salvar e continuar"}</button></form>${ok && html`<p class="m">Salvo.</p>`}
+      <div class="g"><div class="c"><h2>Salário (estimativa)</h2>${Row("Bruto / faturamento", brl(v.bruto))}${s.lines.map(([l, x]) => Row(l, "− " + brl(x)))}${Row("Líquido", brl(s.liq))}
+        ${s.split && Row("Vale (dia " + (v.vale_dia || "—") + ")", brl(s.vale))}${s.split && Row("Salário (dia " + (v.recebimento_dia || "—") + ")", brl(s.sal))}</div>
+      <div class="c"><h2>Férias e 13º (estimativa)</h2>${Row("Período das férias", v.ferias_inicio ? dt(v.ferias_inicio) + " a " + dt(v.ferias_fim) : "Não informado")}${Row("Recebimento das férias", v.ferias_inicio ? dt(addD(v.ferias_inicio, -2)) : "—")}${s.ex.map(([l, x]) => Row(l, brl(x)))}
+        <p class="m">O 1/3 das férias e o 13º previstos entram no saldo livre do mês em que são recebidos.</p></div>
+      <div class="c"><h2>Regras ${rules.vigencia}</h2><p class="m">Tabelas de INSS e IRRF estimadas, editáveis em rules.js. Confirme valores oficiais.</p>${rules.inss.map(([l, x]) => Row("INSS até " + brl(l), x * 100 + "%"))}</div></div>`;
+  }
+  const NAV = [["dash", "Visão Geral", Dash], ["contas", "Cartões", Contas], ["gastos", "Gastos", Gastos], ["parc", "Parcelas", Parc], ["cx", "Caixinhas", Cx], ["orc", "Lista de compras", Lista], ["rel", "Relatórios", Rel], ["conta", "Minha conta", Conta]];
+  const IC = { dash: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", contas: "M2 6h20v12H2zM2 10h20", gastos: "M6 2h12v20l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6", parc: "M12 2l10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5", cx: "M3 7h18v13H3zM3 7l3-4h12l3 4M16 13h2",
+    div: "M12 2a10 10 0 100 20 10 10 0 000-20zM12 6v12M9 9h5a2 2 0 010 4h-4a2 2 0 000 4h5", orc: "M3 4h3l2 12h11l2-8H7M10 21a1 1 0 100-2 1 1 0 000 2zM18 21a1 1 0 100-2 1 1 0 000 2z", cal: "M3 5h18v16H3zM3 10h18M8 3v4M16 3v4",
+    rel: "M4 20V10M10 20V4M16 20v-8M22 20H2", conta: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0", menu: "M3 6h18M3 12h18M3 18h18", x: "M5 5l14 14M19 5L5 19" };
+  const Ic = ({ k }) => html`<svg class="ic" viewBox="0 0 24 24"><path d=${IC[k]}/></svg>`;
+  function Login({ auth }) {
+    const [m, setM] = useState("up"), [n, setN] = useState(""), [e, setE] = useState(""), [p, setP] = useState(""), [msg, setMsg] = useState(""), [bz, setBz] = useState(false);
+    const go = async ev => { ev.preventDefault(); setMsg(""); setBz(true); try { const r = m === "in" ? await auth.signIn(e, p) : await auth.signUp(e, p, n); if (r) setMsg(r); } catch (x) { setMsg(x.message || String(x)); } setBz(false); };
+    return html`<div class="auth"><form class="c lg" onSubmit=${go}><div class="brand lb"><i></i>Assistente Financeiro</div>
+      <div class="tabs"><button type="button" class=${m === "up" ? "a" : ""} onClick=${() => setM("up")}>Criar conta</button><button type="button" class=${m === "in" ? "a" : ""} onClick=${() => setM("in")}>Entrar</button></div>
+      ${m === "up" && html`<input placeholder="Seu nome" value=${n} onChange=${x => setN(x.target.value)} required/>`}
+      <input type="email" placeholder="E-mail" value=${e} onChange=${x => setE(x.target.value)} required/><input type="password" placeholder="Senha (mínimo 6 caracteres)" minLength="6" value=${p} onChange=${x => setP(x.target.value)} required/>
+      <button class="b" disabled=${bz}>${m === "in" ? "Entrar" : "Criar minha conta"}</button>${msg && html`<p class="m">${msg}</p>`}${auth.note && html`<p class="m">${auth.note}</p>`}</form></div>`;
+  }
+  function Shell({ user, onSignOut }) {
+    const [d, load] = useData(), [pg0, setPg] = useState(null), [open, setOpen] = useState(false);
+    if (!d) return html`<div class="auth">Carregando…</div>`;
+    if (d.err) return html`<div class="auth"><div class="c"><h1>Erro ao carregar</h1><p>${d.err}</p><p class="m">Rode supabase/schema.sql no Supabase e confira o .env.</p></div></div>`;
+    const pg = pg0 || (d.profiles.length ? "dash" : "conta"), cur = NAV.find(x => x[0] === pg), Page = cur[2], go = k => { setPg(k); setOpen(false); window.scrollTo(0, 0); };
+    const item = ([k, l], c) => html`<button key=${k} class=${c + (pg === k ? " a" : "")} aria-current=${pg === k ? "page" : undefined} onClick=${() => go(k)}><${Ic} k=${k}/>${l}</button>`;
+    return html`<div class="shell">
+      <aside class="side"><div class="brand"><i></i>Assistente Financeiro</div>${NAV.slice(0, -1).map(x => item(x, "nv"))}
+        <button class=${"b mt" + (pg === "conta" ? "" : " o")} onClick=${() => go("conta")}>Minha conta</button>${onSignOut && html`<button class="b o" style=${{ marginTop: 8 }} onClick=${onSignOut}>Sair</button>`}</aside>
+      <header class="top"><div class="brand"><i></i>Assistente Financeiro</div><button class="menubtn" onClick=${() => setOpen(true)}><${Ic} k="menu"/>${cur[1]}</button></header>
+      ${open && html`<div class="ov" onClick=${() => setOpen(false)}></div><nav class="sheet"><div class="sh"><span class="brand"><i></i>Menu</span><button class="xb" onClick=${() => setOpen(false)}><${Ic} k="x"/></button></div>
+        <div class="tiles">${NAV.map(x => item(x, "tile"))}</div>${onSignOut && html`<button class="b o sg" onClick=${onSignOut}>Sair</button>`}</nav>`}
+      <main class="main">${!d.profiles.length && pg !== "conta" && html`<div class="c">Complete seu cadastro em <b>Minha conta</b> para calcular renda e impostos.</div>`}<${Page} d=${d} reload=${load} user=${user} go=${go}/></main></div>`;
+  }
+  return function App({ user, onSignOut, auth }) {
+    return user ? html`<${Shell} key=${user.id || user.email} user=${user} onSignOut=${onSignOut}/>` : html`<${Login} auth=${auth}/>`;
+  };
+}

@@ -15,16 +15,21 @@ create table if not exists public.transactions(id uuid primary key default gen_r
   data date not null default current_date, status text not null default 'pending' check (status in ('pending','paid')), recorrencia text default 'none' check (recorrencia in ('none','monthly')),
   card_id uuid references public.cards on delete set null, group_id uuid, parcela_no int, parcela_total int);
 alter table public.transactions add column if not exists fonte text default 'salario' check (fonte in ('vale','salario'));
+alter table public.profiles add column if not exists somar_ferias text default 'sim' check (somar_ferias in ('sim','nao')), add column if not exists somar_13 text default 'sim' check (somar_13 in ('sim','nao'));
+alter table public.transactions add column if not exists serie_id uuid;
 create table if not exists public.pockets(id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, created_at timestamptz default now(),
   nome text not null, meta numeric(14,2) default 0, saldo numeric(14,2) default 0, prazo date);
 create table if not exists public.pocket_moves(id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, created_at timestamptz default now(),
   pocket_id uuid references public.pockets on delete cascade, valor numeric(14,2) not null, data date default current_date);
+create table if not exists public.shopping_projects(id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, created_at timestamptz default now(),
+  nome text not null);
 create table if not exists public.shopping_items(id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, created_at timestamptz default now(),
   nome text not null, finalidade text, valor numeric(14,2) not null default 0);
+alter table public.shopping_items add column if not exists projeto_id uuid references public.shopping_projects on delete cascade;
 -- Segurança: cada usuário só enxerga e altera as próprias linhas
 grant usage on schema public to authenticated;
 do $$ declare t text; begin
-  foreach t in array array['profiles','cards','transactions','pockets','pocket_moves','shopping_items'] loop
+  foreach t in array array['profiles','cards','transactions','pockets','pocket_moves','shopping_projects','shopping_items'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
     execute format('drop policy if exists "sel_own" on public.%I', t); execute format('create policy "sel_own" on public.%I for select to authenticated using (user_id = auth.uid())', t);

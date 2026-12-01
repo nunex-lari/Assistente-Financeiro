@@ -224,14 +224,61 @@ export function createApp(React, html, api, rules) {
       ${!prj.length && !loose.length && html`<p class="m empty">Nenhum projeto ainda. Crie o primeiro abaixo.</p>`}
       <h2 class="sec">Criar e gerenciar projetos</h2><${Crud} table="shopping_projects" f=${PJF} rows=${prj} d=${d} reload=${reload} onDel=${delP}/>`;
   }
-  function Rel({ d }) {
-    const mo = today().slice(0, 7), ms = [...Array(6)].map((_, i) => ym(addM(mo + "-01", i - 5))), liq = d.profiles[0] ? salario(d.profiles[0]).liq : 0;
-    const g = (m, tp) => sum(inMonth(d.transactions, m).filter(t => t.tipo === tp), t => t.valor), ent = m => liq + g(m, "income"), sai = m => g(m, "expense");
-    const mx = Math.max(1, ...ms.map(m => Math.max(ent(m), sai(m)))), cats = Object.entries(byCat(d.transactions, mo)).sort((a, b) => b[1] - a[1]);
-    return html`<h1>Relatório mensal</h1><p class="m">Entradas = renda líquida estimada</p>
-      <div class="g"><div class="c"><div class="m">Entradas</div><div class="k pos">${brl(ent(mo))}</div></div><div class="c"><div class="m">Saídas</div><div class="k">${brl(sai(mo))}</div></div><div class="c"><div class="m">Sobra do mês</div><div class="k">${brl(ent(mo) - sai(mo))}</div></div></div>
-      <div class="c"><h2>Entradas x gastos (6 meses)</h2><div class="bars">${ms.map(m => html`<div key=${m}><i style=${{ height: 150 * ent(m) / mx + "px", background: "#7cb4fb" }}></i><i style=${{ height: 150 * sai(m) / mx + "px", background: "#a58bfa" }}></i><div class="m">${m.slice(5)}/${m.slice(2, 4)}</div></div>`)}</div><p class="m">Azul: entradas · Roxo: gastos</p></div>
-      <div class="c"><h2>Gastos por categoria</h2>${cats.length > 0 && html`<${Donut} parts=${cats.slice(0, 5).map(([n, v], i) => [n, v, PAL[i]])} total=${sai(mo)} label="Gastos"/>`}${cats.map(([c, x]) => html`<div key=${c}><div class="r" style=${{ border: 0, padding: 0 }}><span>${c}</span><span>${brl(x)}</span></div>${bar(x, cats[0][1])}</div>`)}${!cats.length && html`<p class="m">Sem gastos no mês.</p>`}</div>`;
+  // ===== Relatórios: análise do mês com foco em guardar dinheiro (somente leitura, não grava nada) =====
+  const ESS = /alug|morad|condom|iptu|luz|energ|[áa]gua|g[áa]s\b|internet|telefon|celular|sa[úu]de|plano|farm|rem[ée]dio|escola|facul|mensalidade|financ|seguro|imposto|ipva|pens[ãa]o|combust|transporte|mercado|supermerc/i;
+  function Rel({ d, mk, setMk }) {
+    const [cut, setCut] = useState("20"), [meta, setMeta] = useState("");
+    const mo = ym(addM(today().slice(0, 7) + "-01", mk)), pm = ym(addM(mo + "-01", -1)), nm = ym(addM(mo + "-01", 1)), nmes = m => MESES[+m.slice(5) - 1];
+    const c = calc(d, mo), cp = calc(d, pm), cn = calc(d, nm), rec = c.liq + c.inc + c.prev, pct = (v, t) => t > 0 ? 100 * v / t : 0, f0 = x => Math.round(x) + "%";
+    const ex = c.pend, fix = ex.filter(t => t.natureza === "Fixo" && !t.group_id), par = ex.filter(t => t.group_id), vr = ex.filter(t => t.natureza !== "Fixo" && !t.group_id);
+    const sF = sum(fix, t => t.valor), sP = sum(par, t => t.valor), flex = vr.filter(t => !ESS.test(t.categoria || "")), sFlex = sum(flex, t => t.valor);
+    const fc = {}; flex.forEach(t => { const k = t.categoria || "Sem categoria"; fc[k] = (fc[k] || 0) + (+t.valor || 0); });
+    const flexCats = Object.entries(fc).sort((a, b) => b[1] - a[1]), topItems = [...flex].sort((a, b) => b.valor - a.valor).slice(0, 5), topFix = [...fix].sort((a, b) => b.valor - a.valor).slice(0, 3);
+    const cNow = byCat(d.transactions, mo), cPrev = byCat(d.transactions, pm), semCat = cNow["Sem categoria"] || 0;
+    const up = Object.entries(cNow).filter(([k, v]) => cPrev[k] > 0 && v > cPrev[k] * 1.2 && v - cPrev[k] >= 50).sort((a, b) => (b[1] - cPrev[b[0]]) - (a[1] - cPrev[a[0]])).slice(0, 3);
+    const topCat = Object.entries(cNow).filter(([k]) => !ESS.test(k)).sort((a, b) => b[1] - a[1])[0], taxa = pct(c.guard, rec), cap = c.guard + Math.max(0, c.free), alvo = rec * 0.2, falta = Math.max(0, alvo - c.guard);
+    const parNext = sum(cn.pend.filter(t => t.group_id), t => t.valor), freed = sP - parNext, meses = c.gm > 0 ? c.res / c.gm : 0;
+    const cutV = sFlex * (+cut || 0) / 100, metaV = +meta || Math.round(alvo / 10) * 10;
+    const N = (lv, t, x) => html`<div class=${"note " + lv} key=${t}><b>${t}</b><div class="m">${x}</div></div>`;
+    const al = [];
+    if (rec <= 0) al.push(N("y", "Cadastre sua renda", "Preencha seu vínculo e salário em Minha conta para a análise considerar quanto você recebe no mês."));
+    if (c.free < 0) al.push(N("r", "O mês fecha no vermelho", "Os gastos superam o que você recebe em " + brl(-c.free) + ". Esse é o ponto mais urgente: reduza gastos flexíveis ou adie compras para o mês seguinte antes de pensar em guardar."));
+    if (rec > 0 && pct(sF, rec) > 50) al.push(N("y", "Gastos fixos pesados", "Seus gastos fixos consomem " + f0(pct(sF, rec)) + " da renda do mês (" + brl(sF) + "). Acima de 50% sobra pouco espaço para guardar; vale renegociar contratos e rever assinaturas."));
+    if (rec > 0 && pct(sP, rec) > 20) al.push(N(pct(sP, rec) > 30 ? "r" : "y", "Parcelas comprometem a renda", "As parcelas do mês somam " + brl(sP) + " (" + f0(pct(sP, rec)) + " da renda). Evite novas compras parceladas até esse peso cair."));
+    if (rec > 0 && pct(c.fat, rec) > 30) al.push(N("y", "Fatura do cartão alta", "Os gastos no cartão somam " + brl(c.fat) + " (" + f0(pct(c.fat, rec)) + " da renda). Lembre que o limite do cartão não é dinheiro seu."));
+    if (topCat && c.gm > 0 && pct(topCat[1], c.gm) > 35) al.push(N("y", "Uma categoria domina seus gastos", topCat[0] + " representa " + f0(pct(topCat[1], c.gm)) + " do total (" + brl(topCat[1]) + "). Vale olhar essa categoria com carinho."));
+    if (cp.gm > 0 && c.gm > cp.gm * 1.1) al.push(N("y", "Gastos subiram em relação a " + nmes(pm), "Você gasta " + brl(c.gm - cp.gm) + " a mais que no mês anterior (" + f0(pct(c.gm - cp.gm, cp.gm)) + ")."));
+    up.forEach(([k, v]) => al.push(N("y", k + " aumentou", "Foram " + brl(v) + " contra " + brl(cPrev[k]) + " em " + nmes(pm) + " (+" + brl(v - cPrev[k]) + ").")));
+    if (cn.free < 0) al.push(N("r", "O próximo mês deve fechar negativo", "Em " + nmes(nm) + " a previsão de saldo livre é " + brl(cn.free) + ". Ajuste com antecedência."));
+    if (c.prev > 0) al.push(N("y", "Receita extra prevista neste mês", "13º/férias (" + brl(c.prev) + ") entram só neste mês. Não conte com esse valor todos os meses; o ideal é guardar boa parte dele."));
+    if (rec > 0 && c.guard <= 0) al.push(N("y", "Nada guardado neste mês", "Nenhum depósito foi feito nas caixinhas em " + nmes(mo) + "."));
+    if (semCat > 0) al.push(N("", "Gastos sem categoria", brl(semCat) + " estão sem categoria. Categorizar ajuda a enxergar para onde o dinheiro vai."));
+    if (rec > 0 && taxa >= 20 && c.free >= 0) al.push(N("g", "Bom ritmo de poupança", "Você guardou " + f0(taxa) + " da renda do mês. Continue assim!"));
+    if (c.free > 0) al.push(N("g", "Há saldo livre disponível", "Ainda sobram " + brl(c.free) + " neste mês. Parte disso pode ir direto para uma caixinha."));
+    const st = [];
+    if (rec > 0 && taxa < 20) st.push(["Pague-se primeiro", "Assim que o vale ou o salário cair, mova " + brl(alvo) + " (20% da renda) para uma caixinha, antes de gastar. " + (c.guard > 0 ? "Você já guardou " + brl(c.guard) + "; faltam " + brl(falta) + "." : "Neste mês ainda faltam " + brl(falta) + ".") + (c.free >= falta && falta > 0 ? " Seu saldo livre cobre isso." : "")]);
+    if (flexCats[0] && flexCats[0][1] > 0) st.push(["Comece cortando em " + flexCats[0][0], "Reduzir 20% dessa categoria libera " + brl(flexCats[0][1] * 0.2) + " por mês, ou " + brl(flexCats[0][1] * 0.2 * 12) + " por ano."]);
+    if (sP > 0) st.push(["Segure novas parcelas", "Parcelas são dinheiro já comprometido." + (freed > 0 ? " Em " + nmes(nm) + " cai " + brl(freed) + " de parcelas: mantenha esse valor indo para a caixinha em vez de voltar ao consumo." : "")]);
+    if (c.gm > 0 && meses < 6) st.push(["Construa sua reserva de emergência", "Suas caixinhas (" + brl(c.res) + ") cobrem cerca de " + (Math.round(meses * 10) / 10).toString().replace(".", ",") + " mês(es) de gastos. A meta é 6 meses (" + brl(c.gm * 6) + "); faltam " + brl(Math.max(0, c.gm * 6 - c.res)) + "."]);
+    if (topFix.length) st.push(["Revise seus gastos fixos", "Os maiores são " + topFix.map(t => t.descricao + " (" + brl(t.valor) + ")").join(", ") + ". Renegociar plano, assinatura ou contrato costuma economizar sem mudar sua rotina."]);
+    st.push(["Destine rendas extras", "Qualquer renda extra, 13º ou férias: separe pelo menos metade para a caixinha antes de gastar."]);
+    st.push(["Planeje compras na Lista de compras", "Para compras que não são essenciais, coloque na lista e espere 48 horas antes de decidir."]);
+    const Mini = (l, v, s, cls) => html`<div class="c" key=${l}><div class="m">${l}</div><div class=${"k " + (cls || "")}>${v}</div><div class="m">${s}</div></div>`;
+    const head = c.free < 0 ? ["Seu mês fecha no vermelho", "Priorize equilibrar as contas antes de guardar."] : taxa >= 20 ? ["Ótimo ritmo de poupança", "Você já guarda " + f0(taxa) + " da renda. Mantenha a constância."] : taxa >= 10 ? ["Você está no caminho", "Guardando " + f0(taxa) + " da renda. Um pouco mais e chega nos 20%."] : ["Dá para guardar mais", "Hoje você guarda " + f0(taxa) + " da renda e pode chegar a " + f0(pct(cap, rec)) + " usando o saldo livre."];
+    return html`<h1>Relatório mensal</h1><p class="m">Análise do mês focada em guardar dinheiro: o que cortar, onde ter atenção e o que fazer. Valores de renda são estimativas.</p><${MesNav} mk=${mk} setMk=${setMk}/>
+      <section class="c hero2"><div class="m">Diagnóstico de ${nmes(mo)}</div><div class="big2">${rec > 0 ? head[0] : "Preencha Minha conta"}</div><div class="m">${rec > 0 ? head[1] : "Sem renda cadastrada a análise fica incompleta."}</div></section>
+      <div class="g">${Mini("Entradas do mês", brl(rec), "Salário (est.) + renda extra + previsto", "pos")}${Mini("Gastos do mês", brl(c.gm), rec > 0 ? f0(pct(c.gm, rec)) + " da renda" : "—")}${Mini("Guardado no mês", brl(c.guard), rec > 0 ? f0(taxa) + " da renda · meta 20%" : "—")}${Mini("Saldo livre", brl(c.free), "Pode ir para caixinha", c.free < 0 ? "neg" : "")}${Mini("Pode guardar no total", brl(cap), rec > 0 ? f0(pct(cap, rec)) + " da renda" : "—")}</div>
+      <h2 class="sec">O que merece atenção</h2><div class="c">${al.length ? al : html`<p class="m">Nada preocupante neste mês.</p>`}</div>
+      <h2 class="sec">O que você pode deixar de gastar</h2>
+      <div class="g2"><div class="c"><h2>Gastos flexíveis por categoria</h2><p class="m">Gastos variáveis que costumam ser mais fáceis de reduzir. Contas essenciais (moradia, saúde, mercado etc.), fixos e parcelas ficam de fora.</p>
+        ${flexCats.map(([k, v]) => html`<div key=${k}><div class="r" style=${{ border: 0, padding: 0 }}><span>${k}</span><span>${brl(v)}</span></div>${bar(v, flexCats[0][1])}</div>`)}${!flexCats.length && html`<p class="m empty">Sem gastos flexíveis neste mês.</p>`}
+        ${flexCats.length > 0 && Row("Total flexível", brl(sFlex))}</div>
+        <div class="c"><h2>Maiores gastos flexíveis</h2>${topItems.map(t => html`<div class="r" key=${t.id}><span>${t.descricao}<div class="m">${t.categoria || "Sem categoria"} · ${dt(t.data)}</div></span><b>${brl(t.valor)}</b></div>`)}${!topItems.length && html`<p class="m empty">Nada por aqui.</p>`}
+          <div class="m" style=${{ marginTop: 10 }}>Fixos: ${brl(sF)} · Parcelas: ${brl(sP)} · Variáveis: ${brl(sum(vr, t => t.valor))}</div></div></div>
+      <div class="c"><h2>Simulação: quanto sobra se eu cortar</h2><div class="form"><label>Reduzir gastos flexíveis em (%)<select value=${cut} onChange=${e => setCut(e.target.value)}>${["10", "20", "30", "50"].map(x => html`<option key=${x} value=${x}>${x}%</option>`)}</select></label>
+        <label>Quanto quero guardar por mês (R$)<input type="number" step="any" placeholder=${String(metaV)} value=${meta} onChange=${e => setMeta(e.target.value)}/></label></div>
+        ${Row("Economia por mês cortando " + cut + "%", brl(cutV))}${Row("Economia em 12 meses", brl(cutV * 12))}${Row("Guardando " + brl(metaV) + " por mês: em 6 meses", brl(metaV * 6))}${Row("Guardando " + brl(metaV) + " por mês: em 12 meses", brl(metaV * 12))}<p class="m">Simulação apenas informativa, não altera nenhum dado.</p></div>
+      <h2 class="sec">O que fazer para melhorar</h2><div class="c">${st.map(([t, x], i) => html`<div class="step" key=${t}><i>${i + 1}</i><div><b>${t}</b><div class="m">${x}</div></div></div>`)}</div>`;
   }
   const PF = [["regime", "Vínculo", ["CLT", "PJ", "Autônomo"]], ["empresa", "Empresa / cliente"], ["admissao", "Admissão ou início", "d"], ["bruto", "Salário bruto / faturamento mensal", "m"], ["saldo_geral", "Saldo geral (informativo: seu dinheiro hoje)", "m"],
     ["pagamento_dividido", "Receber salário dividido?", [["nao", "Não, pagamento único"], ["sim", "Sim: vale + salário"]]], ["vale_dia", "Dia do vale (1º pagamento)", "n"], ["vale_pct", "Vale: % do salário bruto", "n"],

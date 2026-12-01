@@ -53,9 +53,9 @@ export function createApp(React, html, api, rules) {
     const isCur = mo === today().slice(0, 7), p = d.profiles[0], s = p ? salario(p) : null, ex = inMonth(d.transactions, mo).filter(t => t.tipo === "expense");
     const pend = ex.filter(t => ym(t.data) === mo);
     const gm = sum(pend, t => t.valor);
-    const inc = sum(inMonth(d.transactions, mo).filter(t => t.tipo === "income"), t => t.valor), bank = p ? +p.saldo_geral || 0 : 0, res = sum(d.pockets, x => x.saldo), liq = s ? s.liq : 0, pv = extras(p, mo), prev = sum(pv, e => e[1]);
+    const guard = sum(d.pocket_moves.filter(x => ym(x.data) === mo), x => x.valor), inc = sum(inMonth(d.transactions, mo).filter(t => t.tipo === "income"), t => t.valor), bank = p ? +p.saldo_geral || 0 : 0, res = sum(d.pockets, x => x.saldo), liq = s ? s.liq : 0, pv = extras(p, mo), prev = sum(pv, e => e[1]);
     return { isCur, liq, s, bank, res, pv, prev, pend, gm, bills: sum(pend.filter(t => !t.card_id), t => t.valor), fat: sum(pend.filter(t => t.card_id), t => t.valor),
-      inc, free: liq + inc + prev - gm, spent: sum(ex.filter(t => ym(t.data) === mo), t => t.valor) };
+      inc, guard, free: liq + inc + prev - gm - guard, spent: sum(ex.filter(t => ym(t.data) === mo), t => t.valor) };
   };
   const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
   const MesNav = ({ mk, setMk }) => { const m = ym(addM(today().slice(0, 7) + "-01", mk));
@@ -128,10 +128,10 @@ export function createApp(React, html, api, rules) {
     const cg = Object.entries(byCat(d.transactions, mo)).sort((x, y) => y[1] - x[1]), rest = sum(cg.slice(4), x => x[1]);
     const parts = [...cg.slice(0, 4), ...(rest > 0 ? [["Outros", rest]] : [])].map(([n, v], i) => [n, v, PAL[i]]);
     return html`<h1>Visão Geral</h1><p class="m">Renda, férias e 13º são estimativas</p><${MesNav} mk=${mk} setMk=${setMk}/>
-      <div class="top2"><section class="c"><div class="m">Saldo livre do mês</div><div class=${"big" + (c.free < 0 ? " neg" : "")}>${brl(c.free)}</div><div class="m">Vale + salário (est.) + renda extra + previsto − todos os gastos do mês. Só fica negativo se o que você recebe no mês não cobrir os gastos.</div>
+      <div class="top2"><section class="c"><div class="m">Saldo livre do mês</div><div class=${"big" + (c.free < 0 ? " neg" : "")}>${brl(c.free)}</div><div class="m">Vale + salário (est.) + renda extra + previsto − todos os gastos do mês − dinheiro guardado nas caixinhas no mês. Só fica negativo se o que você recebe no mês não cobrir os gastos.</div>
         <div class="hrow"><div><span class="m">Renda líquida (est.)</span><b>${brl(c.liq)}</b></div><div><span class="m">Renda extra</span><b>${brl(c.inc)}</b></div><div><span class="m">Previsto no mês</span><b>${brl(c.prev)}</b></div></div></section>
         <section class="c hero2"><div class="m">Renda líquida (est.)</div><div class="big2">${brl(c.liq)}</div><div class="m">${p ? "Calculada em Minha conta" : "Cadastre em Minha conta"}</div></section></div>
-      <h2 class="sec">Resumo do mês</h2><div class="g">${K("Saldo geral", c.bank, "Informado em Minha conta")}${K("Guardado", c.res, "Caixinhas")}${K("Gastos do mês", c.spent, "Sem caixinhas nem fatura paga")}${K("Gastos fora do cartão", c.bills, "Descontados do saldo livre")}${K("Gastos no cartão", c.fat, "Limite do cartão não é saldo")}</div>
+      <h2 class="sec">Resumo do mês</h2><div class="g">${K("Saldo geral", c.bank, "Informado em Minha conta")}${K("Guardado", c.res, "Total nas caixinhas")}${K("Guardado no mês", c.guard, "Depósitos − retiradas, descontado do saldo livre")}${K("Gastos do mês", c.spent, "Sem caixinhas nem fatura paga")}${K("Gastos fora do cartão", c.bills, "Descontados do saldo livre")}${K("Gastos no cartão", c.fat, "Limite do cartão não é saldo")}</div>
       <h2 class="sec">Pagamentos e vencimentos</h2>
       <div class="g2"><div class="c"><h2>Gastos por categoria</h2>${parts.length ? html`<${Donut} parts=${parts} total=${c.spent} label="Gastos do mês"/><div>${parts.map(([n, v, col]) => html`<div class="r" key=${n}><span><i class="dot" style=${{ background: col }}></i>${n}</span><b>${brl(v)}</b></div>`)}</div>` : html`<p class="m empty">Sem gastos neste mês.</p>`}</div>
         <div class="c"><h2>Quanto pagar em cada dia de pagamento</h2>${!s ? html`<p class="m">Cadastre o vínculo em Minha conta.</p>` : pd.map(([l, rec, pag]) => html`<div class="pd" key=${l}><div class="r" style=${{ border: 0, padding: 0 }}><b>${l}</b><span>sobra <b class=${rec - pag < 0 ? "neg" : "pos"}>${brl(rec - pag)}</b></span></div>${bar(pag, rec)}<div class="m">Recebe ${brl(rec)} · a pagar ${brl(pag)}</div></div>`)}</div>
@@ -162,15 +162,12 @@ export function createApp(React, html, api, rules) {
   function Gastos({ d, reload, mk, setMk }) {
     const mo = ym(addM(today().slice(0, 7) + "-01", mk)), tx = d.transactions;
     const rows = inMonth(tx, mo).filter(t => t.tipo === "expense" && !t.group_id).sort((x, y) => x.data < y.data ? 1 : -1);
-    const inc = inMonth(tx, mo).filter(t => t.tipo === "income").sort((x, y) => x.data < y.data ? 1 : -1);
     const GRP = [["fixo", "Gastos fixos", t => t.natureza === "Fixo", "gfix"], ["var", "Gastos variáveis", t => t.natureza !== "Fixo", "gvar"]];
     return html`<h1>Gastos</h1><p class="m">Todo gasto registrado é descontado do saldo livre do mês dele, sem diferença entre conta paga e a pagar. Gastos fixos valem em todos os meses a partir do mês em que foram cadastrados, sem precisar lançar de novo: editar ou excluir um gasto fixo vale para todos os meses.</p>
       <${MesNav} mk=${mk} setMk=${setMk}/>
       <div class="c tot2"><div><div class="m">Total dos gastos do mês</div><div class="k">${brl(sum(rows, t => t.valor))}</div></div><div class="m">${rows.length} gasto(s) · fixos e variáveis somados juntos</div></div>
       <${Crud} key=${mo} grp=${GRP} table="transactions" f=${GF(d)} rows=${rows} d=${d} reload=${reload} defaults=${{ natureza: "Variável", data: mk === 0 ? today() : mo + "-01", fonte: "salario" }} ins=${{ tipo: "expense", status: "pending", recorrencia: "none" }}
-     />
-      <h2 class="sec">Renda extra do mês</h2><p class="m">Freelas, bônus, vendas ou qualquer entrada além do salário. O valor é somado ao saldo livre do mês escolhido.</p>
-      <${Crud} key=${"inc" + mo} table="transactions" f=${IF} rows=${inc} d=${d} reload=${reload} defaults=${{ data: mk === 0 ? today() : mo + "-01" }} ins=${{ tipo: "income", status: "paid", recorrencia: "none" }}/>`;
+     />`;
   }
   const PP = d => [["descricao", "Compra"], ["total", "Valor total", "m"], ["n", "Parcelas", "n"], ["data", "1ª parcela", "d"], ["categoria", "Categoria"], ["card_id", "Cartão", "@cards"], FO(d)];
   function Parc({ d, reload }) {
@@ -240,13 +237,16 @@ export function createApp(React, html, api, rules) {
     ["pagamento_dividido", "Receber salário dividido?", [["nao", "Não, pagamento único"], ["sim", "Sim: vale + salário"]]], ["vale_dia", "Dia do vale (1º pagamento)", "n"], ["vale_pct", "Vale: % do salário bruto", "n"],
     ["recebimento_dia", "Dia do salário (2º pagamento, com descontos)", "n"], ["vt_pct", "Desconto de VT (%)", "n"], ["vr_pct", "Desconto de VR (%)", "n"], ["va_pct", "Desconto de VA (%)", "n"], ["descontos", "Outros descontos (R$)", "m"], ["dependentes", "Dependentes", "n"],
     ["ferias_inicio", "Início das férias", "d"], ["ferias_fim", "Fim das férias", "d"], ["somar_ferias", "Somar o 1/3 das férias ao saldo livre?", [["sim", "Sim"], ["nao", "Não"]]], ["somar_13", "Somar o 13º ao saldo livre?", [["sim", "Sim"], ["nao", "Não"]]], ["imposto_pct", "Imposto PJ/autônomo (%)", "n"], ["despesas_prof", "Despesas profissionais", "m"], ["reserva_pct", "Reserva financeira (%)", "n"]];
-  function Conta({ d, reload, user, go }) {
+  function Conta({ d, reload, user, go, mk, setMk }) {
+    const mo = ym(addM(today().slice(0, 7) + "-01", mk)), incs = inMonth(d.transactions, mo).filter(t => t.tipo === "income").sort((x, y) => x.data < y.data ? 1 : -1);
     const p = d.profiles[0], [v, setV] = useState(p || { regime: "CLT", pagamento_dividido: "nao", vale_pct: 40, somar_13: "sim", somar_ferias: "sim" }), [ok, setOk] = useState(false), s = salario(v), clt = (v.regime || "CLT") === "CLT", dv = v.pagamento_dividido === "sim";
     const vis = { pagamento_dividido: clt, vale_dia: clt && dv, vale_pct: clt && dv, vt_pct: clt, vr_pct: clt, va_pct: clt, descontos: clt, dependentes: clt, somar_ferias: clt, somar_13: clt, imposto_pct: !clt, despesas_prof: !clt, reserva_pct: !clt };
     const save = async e => { e.preventDefault(); const r = clean(PF, v); if (p) await api.update("profiles", p.id, r); else await api.insert("profiles", r); setOk(true); await reload(); if (!p) go("dash"); };
     return html`<h1>Minha conta</h1><p class="m">${user && user.email} · vínculo, salário, férias e 13º · <b>valores estimados</b></p>
       ${!p && html`<div class="c"><b>Bem-vindo(a)!</b> Preencha seu vínculo empregatício para calcular salário líquido, férias e 13º. Depois é só salvar.</div>`}
       <form class="c form" onSubmit=${save}><h2 class="fh">Dados do vínculo e do salário</h2>${PF.filter(x => vis[x[0]] !== false).map(x => html`<${Field} key=${x[0]} f=${x} v=${v} set=${setV} d=${d}/>`)}<button class="b">${p ? "Salvar" : "Salvar e continuar"}</button></form>${ok && html`<p class="m">Salvo.</p>`}
+      <h2 class="sec">Renda extra</h2><p class="m">Freelas, bônus, vendas ou qualquer entrada além do salário. Escolha o mês e lance o valor: ele soma ao saldo livre daquele mês.</p><${MesNav} mk=${mk} setMk=${setMk}/>
+      <${Crud} key=${"inc" + mo} table="transactions" f=${IF} rows=${incs} d=${d} reload=${reload} defaults=${{ data: mk === 0 ? today() : mo + "-01" }} ins=${{ tipo: "income", status: "paid", recorrencia: "none" }}/>
       <div class="g"><div class="c"><h2>Salário (estimativa)</h2>${Row("Bruto / faturamento", brl(v.bruto))}${s.lines.map(([l, x]) => Row(l, "− " + brl(x)))}${Row("Líquido", brl(s.liq))}
         ${s.split && Row("Vale (dia " + (v.vale_dia || "—") + ")", brl(s.vale))}${s.split && Row("Salário (dia " + (v.recebimento_dia || "—") + ")", brl(s.sal))}</div>
       <div class="c"><h2>Férias e 13º (estimativa)</h2>${Row("Período das férias", v.ferias_inicio ? dt(v.ferias_inicio) + " a " + dt(v.ferias_fim) : "Não informado")}${Row("Recebimento das férias", v.ferias_inicio ? dt(addD(v.ferias_inicio, -2)) : "—")}${s.ex.map(([l, x]) => Row(l, brl(x)))}

@@ -51,8 +51,8 @@ export function createApp(React, html, api, rules) {
   // Regras de saldo: limite não é saldo; caixinha não é gasto; fatura paga é liquidação
   const calc = (d, mo) => {
     const isCur = mo === today().slice(0, 7), p = d.profiles[0], s = p ? salario(p) : null, ex = d.transactions.filter(t => t.tipo === "expense");
-    const pend = isCur ? ex.filter(t => t.status === "pending" && ym(t.data) <= mo) : ex.filter(t => ym(t.data) === mo);
-    const gm = sum(ex.filter(t => ym(t.data) === mo || (t.status === "pending" && ym(t.data) < mo)), t => t.valor); // sempre desconta, pago ou não
+    const pend = ex.filter(t => ym(t.data) === mo);
+    const gm = sum(pend, t => t.valor);
     const bank = p ? +p.saldo_geral || 0 : 0, res = sum(d.pockets, x => x.saldo), liq = s ? s.liq : 0, pv = extras(p, mo), prev = sum(pv, e => e[1]);
     return { isCur, liq, s, bank, res, pv, prev, pend, gm, bills: sum(pend.filter(t => !t.card_id), t => t.valor), fat: sum(pend.filter(t => t.card_id), t => t.valor),
       free: isCur ? bank - res - gm + prev : liq + prev - gm, spent: sum(ex.filter(t => ym(t.data) === mo), t => t.valor) };
@@ -105,21 +105,21 @@ export function createApp(React, html, api, rules) {
     const dia = x => "Dia " + (x || "—");
     const pd = !s ? [] : s.split ? [[dia(p.vale_dia) + " · Vale", s.vale, by("vale")], [dia(p.recebimento_dia) + " · Salário", s.sal, by("salario")]] : [[dia(p.recebimento_dia) + " · Salário", s.liq, by("salario") + by("vale")]];
     const pb = x => sum(c.pend.filter(t => x(t)), t => t.valor);
-    const next = d.transactions.filter(t => t.tipo !== "card_settlement" && (mk === 0 ? t.status === "pending" : ym(t.data) === mo)).sort((x, y) => x.data < y.data ? -1 : 1).slice(0, 6);
+    const next = d.transactions.filter(t => t.tipo === "expense" && ym(t.data) === mo && (mk !== 0 || t.data >= today())).sort((x, y) => x.data < y.data ? -1 : 1).slice(0, 6);
     const cats = [...new Set(d.transactions.filter(t => t.tipo === "expense" && t.categoria).map(t => t.categoria))];
-    const G = [["nat", "Natureza", ["Fixo", "Variável"].map(x => [x, x])], ["st", "Status", [["pending", "Pendente"], ["paid", "Pago"]]], ["fonte", "Pagar com", [["vale", "Vale"], ["salario", "Salário"]]],
+    const G = [["nat", "Natureza", ["Fixo", "Variável"].map(x => [x, x])], ["fonte", "Pagar com", [["vale", "Vale"], ["salario", "Salário"]]],
       ["cat", "Categoria", cats.map(x => [x, x])], ["cd", "Cartão", d.cards.map(x => [x.id, x.nome])]];
-    const K2 = { nat: "natureza", st: "status", fonte: "fonte", cat: "categoria", cd: "card_id" };
+    const K2 = { nat: "natureza", fonte: "fonte", cat: "categoria", cd: "card_id" };
     const tog = (g, v) => { const x = fl[g] || []; setFl({ ...fl, [g]: x.includes(v) ? x.filter(y => y !== v) : [...x, v] }); };
     const mf = mo, nome = (l, id) => (l.find(x => x.id === id) || {}).nome;
     const rows = d.transactions.filter(t => t.tipo === "expense" && ym(t.data) === mf && G.every(([g]) => !(fl[g] || []).length || fl[g].includes(t[K2[g]] || (g === "fonte" ? "salario" : null)))).sort((x, y) => x.data < y.data ? -1 : 1);
     const cg = Object.entries(byCat(d.transactions, mo)).sort((x, y) => y[1] - x[1]), rest = sum(cg.slice(4), x => x[1]);
     const parts = [...cg.slice(0, 4), ...(rest > 0 ? [["Outros", rest]] : [])].map(([n, v], i) => [n, v, PAL[i]]);
     return html`<h1>Visão Geral</h1><p class="m">Renda, férias e 13º são estimativas</p><${MesNav} mk=${mk} setMk=${setMk}/>
-      <div class="top2"><section class="c"><div class="m">${c.isCur ? "Saldo livre para gastar" : "Sobra prevista do mês"}</div><div class=${"big" + (c.free < 0 ? " neg" : "")}>${brl(c.free)}</div><div class="m">${c.isCur ? "Saldo geral − caixinhas − gastos do mês (pagos ou não)" : "Renda líquida (est.) + previsto − gastos do mês"}${c.isCur && c.prev ? " + previsto do mês" : ""}</div>
+      <div class="top2"><section class="c"><div class="m">${c.isCur ? "Saldo livre para gastar" : "Sobra prevista do mês"}</div><div class=${"big" + (c.free < 0 ? " neg" : "")}>${brl(c.free)}</div><div class="m">${c.isCur ? "Saldo geral − caixinhas − todos os gastos do mês" : "Renda líquida (est.) + previsto − gastos do mês"}${c.isCur && c.prev ? " + previsto do mês" : ""}</div>
         <div class="hrow">${c.isCur ? html`<div><span class="m">Saldo geral</span><b>${brl(c.bank)}</b></div><div><span class="m">Guardado</span><b>${brl(c.res)}</b></div>` : html`<div><span class="m">Renda líquida (est.)</span><b>${brl(c.liq)}</b></div><div><span class="m">Gastos do mês</span><b>${brl(c.spent)}</b></div>`}<div><span class="m">Previsto no mês</span><b>${brl(c.prev)}</b></div></div></section>
         <section class="c hero2"><div class="m">Renda líquida (est.)</div><div class="big2">${brl(c.liq)}</div><div class="m">${p ? "Calculada em Minha conta" : "Cadastre em Minha conta"}</div></section></div>
-      <h2 class="sec">Resumo do mês</h2><div class="g">${K("Gastos do mês", c.spent, "Sem caixinhas nem fatura paga")}${K("Contas pendentes", c.bills, "Fora do cartão")}${K("Faturas abertas", c.fat, "Limite do cartão não é saldo")}</div>
+      <h2 class="sec">Resumo do mês</h2><div class="g">${K("Gastos do mês", c.spent, "Sem caixinhas nem fatura paga")}${K("Gastos fora do cartão", c.bills, "Descontados do saldo livre")}${K("Gastos no cartão", c.fat, "Limite do cartão não é saldo")}</div>
       <h2 class="sec">Pagamentos e vencimentos</h2>
       <div class="g2"><div class="c"><h2>Gastos por categoria</h2>${parts.length ? html`<${Donut} parts=${parts} total=${c.spent} label="Gastos do mês"/><div>${parts.map(([n, v, col]) => html`<div class="r" key=${n}><span><i class="dot" style=${{ background: col }}></i>${n}</span><b>${brl(v)}</b></div>`)}</div>` : html`<p class="m empty">Sem gastos neste mês.</p>`}</div>
         <div class="c"><h2>Quanto pagar em cada dia de pagamento</h2>${!s ? html`<p class="m">Cadastre o vínculo em Minha conta.</p>` : pd.map(([l, rec, pag]) => html`<div class="pd" key=${l}><div class="r" style=${{ border: 0, padding: 0 }}><b>${l}</b><span>sobra <b class=${rec - pag < 0 ? "neg" : "pos"}>${brl(rec - pag)}</b></span></div>${bar(pag, rec)}<div class="m">Recebe ${brl(rec)} · a pagar ${brl(pag)}</div></div>`)}</div>
@@ -130,7 +130,7 @@ export function createApp(React, html, api, rules) {
         ${G.filter(g => g[2].length).map(([g, l, o]) => html`<div key=${g}><div class="m">${l}</div><div class="chips">${o.map(([v, n]) => html`<${Chip} key=${v} on=${(fl[g] || []).includes(v)} onClick=${() => tog(g, v)}>${n}<//>`)}</div></div>`)}
         <div class="r" style=${{ borderTop: "1px solid var(--ln)" }}><span>${rows.length} gasto(s) · soma automática</span><span class="tot">${brl(sum(rows, t => t.valor))}</span></div>
         ${Object.values(fl).some(x => x.length) && html`<button class="b o s" onClick=${() => setFl({})}>Limpar filtros</button>`}
-        <div class="sc"><table class="t rs"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Origem</th><th>Pagar com</th><th>Status</th><th>Valor</th></tr></thead><tbody>${rows.map(t => html`<tr key=${t.id}><td data-l="Data">${dt(t.data)}</td><td data-l="Descrição">${t.descricao}</td><td data-l="Categoria">${t.categoria || "—"}</td><td data-l="Origem">${nome(d.cards, t.card_id) || "—"}</td><td data-l="Pagar com">${t.fonte === "vale" ? "Vale" : "Salário"}</td><td data-l="Status">${t.status === "paid" ? "Pago" : "Pendente"}</td><td data-l="Valor">${brl(t.valor)}</td></tr>`)}</tbody></table>${!rows.length && html`<p class="m empty">Nenhum gasto com esses filtros.</p>`}</div></div>`;
+        <div class="sc"><table class="t rs"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Origem</th><th>Pagar com</th><th>Valor</th></tr></thead><tbody>${rows.map(t => html`<tr key=${t.id}><td data-l="Data">${dt(t.data)}</td><td data-l="Descrição">${t.descricao}</td><td data-l="Categoria">${t.categoria || "—"}</td><td data-l="Origem">${nome(d.cards, t.card_id) || "—"}</td><td data-l="Pagar com">${t.fonte === "vale" ? "Vale" : "Salário"}</td><td data-l="Valor">${brl(t.valor)}</td></tr>`)}</tbody></table>${!rows.length && html`<p class="m empty">Nenhum gasto com esses filtros.</p>`}</div></div>`;
   }
   function Rm({ table, id, reload, what }) {
     const [c, setC] = useState(false);
@@ -138,10 +138,10 @@ export function createApp(React, html, api, rules) {
   }
   const CF = [["nome", "Cartão"], ["limite", "Limite", "m"], ["fechamento", "Dia de fechamento", "n"], ["vencimento", "Dia de vencimento", "n"]];
   function Contas({ d, reload }) {
-    const mo = today().slice(0, 7), fat = c => d.transactions.filter(t => t.card_id === c.id && t.status === "pending" && ym(t.data) <= mo);
+    const mo = today().slice(0, 7), fat = c => d.transactions.filter(t => t.card_id === c.id && ym(t.data) === mo);
     return html`<h1>Cartões</h1><p class="m">Cadastrou algo errado? Use Remover (ou Editar na tabela). Lançamentos ligados ficam sem cartão.</p>
       <h2>Faturas</h2><div class="g">${d.cards.map(c => { const f = sum(fat(c), t => t.valor); return html`<div class="c" key=${c.id}><b>${c.nome}</b><div class="k">${brl(f)}</div>
-        <div class="m">Fatura aberta · fecha dia ${c.fechamento || "—"} · vence dia ${c.vencimento || "—"}</div>${bar(f, c.limite)}<div class="m">Limite ${brl(c.limite)} (não é saldo)</div><${Rm} table="cards" id=${c.id} reload=${reload} what="cartão"/></div>`; })}</div>
+        <div class="m">Fatura do mês · fecha dia ${c.fechamento || "—"} · vence dia ${c.vencimento || "—"}</div>${bar(f, c.limite)}<div class="m">Limite ${brl(c.limite)} (não é saldo)</div><${Rm} table="cards" id=${c.id} reload=${reload} what="cartão"/></div>`; })}</div>
       <h2>Cartões</h2><${Crud} table="cards" f=${CF} rows=${d.cards} d=${d} reload=${reload}/>`;
   }
   const FO = d => { const s = d.profiles[0] && (d.profiles[0].regime || "CLT") === "CLT" && d.profiles[0].pagamento_dividido === "sim"; return ["fonte", "Pagar com", s ? [["vale", "Vale (1º pagamento)"], ["salario", "Salário (2º pagamento)"]] : [["salario", "Salário"]]]; };
@@ -149,7 +149,6 @@ export function createApp(React, html, api, rules) {
   function Gastos({ d, reload, mk, setMk }) {
     const mo = ym(addM(today().slice(0, 7) + "-01", mk)), tx = d.transactions;
     const rows = tx.filter(t => t.tipo === "expense" && !t.group_id && ym(t.data) === mo).sort((x, y) => x.data < y.data ? 1 : -1);
-    const pay = async t => { await api.update("transactions", t.id, { status: "paid" }); reload(); };
     const after = async n => {
       if (n.natureza !== "Fixo") return;
       const sid = crypto.randomUUID(), { id, created_at, user_id, ...c } = n;
@@ -162,10 +161,10 @@ export function createApp(React, html, api, rules) {
       for (const x of nx) await api.update("transactions", x.id, { descricao: r.descricao, valor: r.valor, categoria: r.categoria, card_id: r.card_id, fonte: r.fonte });
     };
     const onDel = async t => { if (t && t.serie_id) for (const x of tx.filter(y => y.serie_id === t.serie_id && y.data > t.data)) await api.remove("transactions", x.id); };
-    return html`<h1>Gastos</h1><p class="m">Todo gasto é descontado do saldo livre assim que registrado; Pagar só marca como pago. Gastos fixos se repetem nos próximos 24 meses: editar ou excluir um gasto fixo vale para este mês e os seguintes.</p>
+    return html`<h1>Gastos</h1><p class="m">Todo gasto registrado é descontado do saldo livre do mês dele, sem diferença entre conta paga e a pagar. Gastos fixos se repetem nos próximos 24 meses: editar ou excluir um gasto fixo vale para este mês e os seguintes.</p>
       <${MesNav} mk=${mk} setMk=${setMk}/>
       <${Crud} key=${mo} table="transactions" f=${GF(d)} rows=${rows} d=${d} reload=${reload} defaults=${{ natureza: "Variável", data: mk === 0 ? today() : mo + "-01", fonte: "salario" }} ins=${{ tipo: "expense", status: "pending", recorrencia: "none" }}
-      after=${after} onEdit=${onEdit} onDel=${onDel} ra=${t => t.status === "pending" ? html`<button class="b s" onClick=${() => pay(t)}>Pagar</button>` : html`<span class="m">Pago</span>`}/>`;
+      after=${after} onEdit=${onEdit} onDel=${onDel}/>`;
   }
   const PP = d => [["descricao", "Compra"], ["total", "Valor total", "m"], ["n", "Parcelas", "n"], ["data", "1ª parcela", "d"], ["categoria", "Categoria"], ["card_id", "Cartão", "@cards"], FO(d)];
   function Parc({ d, reload }) {
@@ -178,15 +177,14 @@ export function createApp(React, html, api, rules) {
       await api.insert("transactions", [...Array(n)].map((_, i) => ({ descricao: `${v.descricao} (${i + 1}/${n})`, valor: pv, tipo: "expense", natureza: "Variável", categoria: v.categoria || null, data: addM(v.data, i), status: "pending", recorrencia: "none", card_id: v.card_id || null, fonte: v.fonte || "salario", group_id: gid, parcela_no: i + 1, parcela_total: n })));
       setV({ data: today(), n: 2, fonte: "salario" }); reload();
     };
-    const next = async t => { await api.update("transactions", t.id, { status: "paid" }); reload(); };
     const delG = async a => { for (const t of a) await api.remove("transactions", t.id); reload(); };
-    const mo = today().slice(0, 7), fut = [...Array(12)].map((_, i) => { const m = ym(addM(mo + "-01", i)); return [m, sum(par.filter(t => t.status === "pending" && ym(t.data) === m), t => t.valor)]; }), mx = Math.max(1, ...fut.map(x => x[1]));
+    const mo = today().slice(0, 7), fut = [...Array(12)].map((_, i) => { const m = ym(addM(mo + "-01", i)); return [m, sum(par.filter(t => ym(t.data) === m), t => t.valor)]; }), mx = Math.max(1, ...fut.map(x => x[1]));
     return html`<h1>Compras parceladas</h1><p class="m">As parcelas são geradas automaticamente, uma por mês.</p>
       <form class="c form" onSubmit=${add}><h2 class="fh">Nova compra parcelada</h2>${PP(d).map(x => html`<${Field} key=${x[0]} f=${x} v=${v} set=${setV} d=${d}/>`)}<button class="b">Gerar parcelas</button></form>
-      <div class="g"><div class="c"><div class="m">Total a pagar</div><div class="k">${brl(sum(par.filter(t => t.status === "pending"), t => t.valor))}</div></div></div>
-      ${G.map(a => { const paid = a.filter(t => t.status === "paid").length, nx = a.find(t => t.status === "pending");
-        return html`<div class="c" key=${a[0].group_id}><div class="r" style=${{ border: 0, padding: 0 }}><b>${a[0].descricao.replace(/ \(\d+\/\d+\)$/, "")}</b><span>${paid}/${a.length} pagas · restam ${brl(sum(a.filter(t => t.status === "pending"), t => t.valor))}</span></div>${bar(paid, a.length)}
-        <div class="ac">${nx && html`<button class="b s" onClick=${() => next(nx)}>Pagar parcela ${nx.parcela_no} (${dt(nx.data)})</button>`}<button class="b o s" onClick=${() => delG(a)}>Excluir compra</button></div></div>`; })}
+      <div class="g"><div class="c"><div class="m">Total das parcelas a partir deste mês</div><div class="k">${brl(sum(par.filter(t => ym(t.data) >= today().slice(0, 7)), t => t.valor))}</div></div></div>
+      ${G.map(a => { const passed = a.filter(t => ym(t.data) <= today().slice(0, 7)).length;
+        return html`<div class="c" key=${a[0].group_id}><div class="r" style=${{ border: 0, padding: 0 }}><b>${a[0].descricao.replace(/ \(\d+\/\d+\)$/, "")}</b><span>${a.length}x de ${brl(a[0].valor)} · total ${brl(sum(a, t => t.valor))}</span></div>${bar(passed, a.length)}<div class="m">${passed}/${a.length} parcelas até este mês · cada parcela é descontada do saldo livre do mês dela</div>
+        <div class="ac"><button class="b o s" onClick=${() => delG(a)}>Excluir compra</button></div></div>`; })}
       <div class="c"><h2>Comprometimento futuro</h2><div class="bars">${fut.map(([m, x]) => html`<div key=${m}><i style=${{ height: 150 * x / mx + "px", background: "#7cb4fb" }}></i><div class="m">${m.slice(5)}/${m.slice(2, 4)}</div><div>${Math.round(x)}</div></div>`)}</div></div>`;
   }
   const PK = [["nome", "Caixinha"], ["meta", "Meta", "m"], ["saldo", "Saldo", "m"], ["prazo", "Prazo", "d"]];

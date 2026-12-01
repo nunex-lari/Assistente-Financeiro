@@ -50,7 +50,7 @@ export function createApp(React, html, api, rules) {
   };
   // Regras de saldo: limite não é saldo; caixinha não é gasto; fatura paga é liquidação
   const calc = (d, mo) => {
-    const isCur = mo === today().slice(0, 7), p = d.profiles[0], s = p ? salario(p) : null, ex = d.transactions.filter(t => t.tipo === "expense");
+    const isCur = mo === today().slice(0, 7), p = d.profiles[0], s = p ? salario(p) : null, ex = inMonth(d.transactions, mo).filter(t => t.tipo === "expense");
     const pend = ex.filter(t => ym(t.data) === mo);
     const gm = sum(pend, t => t.valor);
     const bank = p ? +p.saldo_geral || 0 : 0, res = sum(d.pockets, x => x.saldo), liq = s ? s.liq : 0, pv = extras(p, mo), prev = sum(pv, e => e[1]);
@@ -60,7 +60,17 @@ export function createApp(React, html, api, rules) {
   const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
   const MesNav = ({ mk, setMk }) => { const m = ym(addM(today().slice(0, 7) + "-01", mk));
     return html`<div class="mes"><button class="b o s" onClick=${() => setMk(mk - 1)}>Mês anterior</button><div><b>${MESES[+m.slice(5) - 1]} de ${m.slice(0, 4)}</b><div class="m">${mk === 0 ? "Mês atual" : mk === 1 ? "Mês seguinte · planejamento" : mk > 1 ? "Planejamento" : "Mês passado"}</div></div><button class="b o s" onClick=${() => setMk(mk + 1)}>Próximo mês</button>${mk !== 0 && html`<button class="b s" onClick=${() => setMk(0)}>Voltar ao mês atual</button>`}</div>`; };
-  const byCat = (tx, mo) => { const o = {}; tx.filter(t => t.tipo === "expense" && ym(t.data) === mo).forEach(t => { const c = t.categoria || "Sem categoria"; o[c] = (o[c] || 0) + +t.valor; }); return o; };
+  // Gasto fixo: vale em todos os meses a partir do mês de início (usa o registro mais recente até o mês), sem precisar recadastrar.
+  const inMonth = (tx, mo) => {
+    const isFx = t => t.tipo === "expense" && t.natureza === "Fixo" && !t.group_id, grp = {};
+    tx.filter(isFx).forEach(t => (grp[t.serie_id || t.id] = grp[t.serie_id || t.id] || []).push(t));
+    const fx = Object.values(grp).map(l => { l.sort((x, y) => x.data < y.data ? -1 : 1); const r = l.find(t => ym(t.data) === mo); if (r) return r;
+      const pv = l.filter(t => ym(t.data) < mo).pop(); if (!pv) return null;
+      const [y, m] = mo.split("-").map(Number), dia = Math.min(+pv.data.slice(8), new Date(y, m, 0).getDate());
+      return { ...pv, data: `${mo}-${pad(dia)}`, _v: true, _src: pv }; }).filter(Boolean);
+    return tx.filter(t => !isFx(t) && ym(t.data) === mo).concat(fx);
+  };
+  const byCat = (tx, mo) => { const o = {}; inMonth(tx, mo).filter(t => t.tipo === "expense").forEach(t => { const c = t.categoria || "Sem categoria"; o[c] = (o[c] || 0) + +t.valor; }); return o; };
 
   function useData() {
     const [d, setD] = useState(null);
@@ -88,7 +98,7 @@ export function createApp(React, html, api, rules) {
     const del = async id => { if (cd !== id) return setCd(id); if (onDel) await onDel(rows.find(x => x.id === id)); await api.remove(table, id); setCd(null); reload(); };
     const th = html`<thead><tr>${f.map(([k, l]) => html`<th key=${k}>${l}</th>`)}<th></th></tr></thead>`;
     const body = list => list.map(r => html`<tr key=${r.id}>${f.map(([k, l, t]) => html`<td key=${k} data-l=${l}>${show(t, r[k])}</td>`)}<td class="ac">${ra && ra(r)}
-        <button class="b o s" onClick=${() => { setV(r); setE(r.id); window.scrollTo(0, 0); }}>Editar</button>
+        <button class="b o s" onClick=${() => { setV(r._src || r); setE(r.id); window.scrollTo(0, 0); }}>Editar</button>
         <button class="b o s" onClick=${() => del(r.id)}>${cd === r.id ? "Confirmar?" : "Excluir"}</button></td></tr>`);
     const tbl = list => html`<div class="sc"><table class="t rs">${th}<tbody>${body(list)}</tbody></table></div>`;
     return html`<div><form class=${"c form" + (eid ? " ed" : "")} onSubmit=${save}><h2 class="fh">${eid ? "Editando registro" : "Novo registro"}</h2>${f.map(x => html`<${Field} key=${x[0]} f=${x} v=${v} set=${setV} d=${d}/>`)}
@@ -107,14 +117,14 @@ export function createApp(React, html, api, rules) {
     const dia = x => "Dia " + (x || "—");
     const pd = !s ? [] : s.split ? [[dia(p.vale_dia) + " · Vale", s.vale, by("vale")], [dia(p.recebimento_dia) + " · Salário", s.sal, by("salario")]] : [[dia(p.recebimento_dia) + " · Salário", s.liq, by("salario") + by("vale")]];
     const pb = x => sum(c.pend.filter(t => x(t)), t => t.valor);
-    const next = d.transactions.filter(t => t.tipo === "expense" && ym(t.data) === mo && (mk !== 0 || t.data >= today())).sort((x, y) => x.data < y.data ? -1 : 1).slice(0, 6);
+    const next = inMonth(d.transactions, mo).filter(t => t.tipo === "expense" && (mk !== 0 || t.data >= today())).sort((x, y) => x.data < y.data ? -1 : 1).slice(0, 6);
     const cats = [...new Set(d.transactions.filter(t => t.tipo === "expense" && t.categoria).map(t => t.categoria))];
     const G = [["nat", "Natureza", ["Fixo", "Variável"].map(x => [x, x])], ["fonte", "Pagar com", [["vale", "Vale"], ["salario", "Salário"]]],
       ["cat", "Categoria", cats.map(x => [x, x])], ["cd", "Cartão", d.cards.map(x => [x.id, x.nome])]];
     const K2 = { nat: "natureza", fonte: "fonte", cat: "categoria", cd: "card_id" };
     const tog = (g, v) => { const x = fl[g] || []; setFl({ ...fl, [g]: x.includes(v) ? x.filter(y => y !== v) : [...x, v] }); };
     const mf = mo, nome = (l, id) => (l.find(x => x.id === id) || {}).nome;
-    const rows = d.transactions.filter(t => t.tipo === "expense" && ym(t.data) === mf && G.every(([g]) => !(fl[g] || []).length || fl[g].includes(t[K2[g]] || (g === "fonte" ? "salario" : null)))).sort((x, y) => x.data < y.data ? -1 : 1);
+    const rows = inMonth(d.transactions, mf).filter(t => t.tipo === "expense" && G.every(([g]) => !(fl[g] || []).length || fl[g].includes(t[K2[g]] || (g === "fonte" ? "salario" : null)))).sort((x, y) => x.data < y.data ? -1 : 1);
     const cg = Object.entries(byCat(d.transactions, mo)).sort((x, y) => y[1] - x[1]), rest = sum(cg.slice(4), x => x[1]);
     const parts = [...cg.slice(0, 4), ...(rest > 0 ? [["Outros", rest]] : [])].map(([n, v], i) => [n, v, PAL[i]]);
     return html`<h1>Visão Geral</h1><p class="m">Renda, férias e 13º são estimativas</p><${MesNav} mk=${mk} setMk=${setMk}/>
@@ -140,7 +150,7 @@ export function createApp(React, html, api, rules) {
   }
   const CF = [["nome", "Cartão"], ["limite", "Limite", "m"], ["fechamento", "Dia de fechamento", "n"], ["vencimento", "Dia de vencimento", "n"]];
   function Contas({ d, reload }) {
-    const mo = today().slice(0, 7), fat = c => d.transactions.filter(t => t.card_id === c.id && ym(t.data) === mo);
+    const mo = today().slice(0, 7), fat = c => inMonth(d.transactions, mo).filter(t => t.card_id === c.id);
     return html`<h1>Cartões</h1><p class="m">Cadastrou algo errado? Use Remover (ou Editar na tabela). Lançamentos ligados ficam sem cartão.</p>
       <h2>Faturas</h2><div class="g">${d.cards.map(c => { const f = sum(fat(c), t => t.valor); return html`<div class="c" key=${c.id}><b>${c.nome}</b><div class="k">${brl(f)}</div>
         <div class="m">Fatura do mês · fecha dia ${c.fechamento || "—"} · vence dia ${c.vencimento || "—"}</div>${bar(f, c.limite)}<div class="m">Limite ${brl(c.limite)} (não é saldo)</div><${Rm} table="cards" id=${c.id} reload=${reload} what="cartão"/></div>`; })}</div>
@@ -150,25 +160,13 @@ export function createApp(React, html, api, rules) {
   const GF = d => [["descricao", "Descrição"], ["valor", "Valor", "m"], ["natureza", "Natureza", ["Fixo", "Variável"]], ["categoria", "Categoria"], ["data", "Data", "d"], ["card_id", "Cartão", "@cards"], FO(d)];
   function Gastos({ d, reload, mk, setMk }) {
     const mo = ym(addM(today().slice(0, 7) + "-01", mk)), tx = d.transactions;
-    const rows = tx.filter(t => t.tipo === "expense" && !t.group_id && ym(t.data) === mo).sort((x, y) => x.data < y.data ? 1 : -1);
-    const after = async n => {
-      if (n.natureza !== "Fixo") return;
-      const sid = crypto.randomUUID(), { id, created_at, user_id, ...c } = n;
-      await api.update("transactions", n.id, { serie_id: sid });
-      await api.insert("transactions", [...Array(23)].map((_, i) => ({ ...c, data: addM(n.data, i + 1), status: "pending", serie_id: sid })));
-    };
-    const onEdit = async (t, r) => {
-      if (!t || !t.serie_id) return; const nx = tx.filter(x => x.serie_id === t.serie_id && x.data > t.data);
-      if (r.natureza !== "Fixo") { for (const x of nx) await api.remove("transactions", x.id); await api.update("transactions", t.id, { serie_id: null }); return; }
-      for (const x of nx) await api.update("transactions", x.id, { descricao: r.descricao, valor: r.valor, categoria: r.categoria, card_id: r.card_id, fonte: r.fonte });
-    };
-    const onDel = async t => { if (t && t.serie_id) for (const x of tx.filter(y => y.serie_id === t.serie_id && y.data > t.data)) await api.remove("transactions", x.id); };
+    const rows = inMonth(tx, mo).filter(t => t.tipo === "expense" && !t.group_id).sort((x, y) => x.data < y.data ? 1 : -1);
     const GRP = [["fixo", "Gastos fixos", t => t.natureza === "Fixo", "gfix"], ["var", "Gastos variáveis", t => t.natureza !== "Fixo", "gvar"]];
-    return html`<h1>Gastos</h1><p class="m">Todo gasto registrado é descontado do saldo livre do mês dele, sem diferença entre conta paga e a pagar. Gastos fixos se repetem nos próximos 24 meses: editar ou excluir um gasto fixo vale para este mês e os seguintes.</p>
+    return html`<h1>Gastos</h1><p class="m">Todo gasto registrado é descontado do saldo livre do mês dele, sem diferença entre conta paga e a pagar. Gastos fixos valem em todos os meses a partir do mês em que foram cadastrados, sem precisar lançar de novo: editar ou excluir um gasto fixo vale para todos os meses.</p>
       <${MesNav} mk=${mk} setMk=${setMk}/>
       <div class="c tot2"><div><div class="m">Total dos gastos do mês</div><div class="k">${brl(sum(rows, t => t.valor))}</div></div><div class="m">${rows.length} gasto(s) · fixos e variáveis somados juntos</div></div>
       <${Crud} key=${mo} grp=${GRP} table="transactions" f=${GF(d)} rows=${rows} d=${d} reload=${reload} defaults=${{ natureza: "Variável", data: mk === 0 ? today() : mo + "-01", fonte: "salario" }} ins=${{ tipo: "expense", status: "pending", recorrencia: "none" }}
-      after=${after} onEdit=${onEdit} onDel=${onDel}/>`;
+     />`;
   }
   const PP = d => [["descricao", "Compra"], ["total", "Valor total", "m"], ["n", "Parcelas", "n"], ["data", "1ª parcela", "d"], ["categoria", "Categoria"], ["card_id", "Cartão", "@cards"], FO(d)];
   function Parc({ d, reload }) {
@@ -227,7 +225,7 @@ export function createApp(React, html, api, rules) {
   }
   function Rel({ d }) {
     const mo = today().slice(0, 7), ms = [...Array(6)].map((_, i) => ym(addM(mo + "-01", i - 5))), liq = d.profiles[0] ? salario(d.profiles[0]).liq : 0;
-    const g = (m, tp) => sum(d.transactions.filter(t => t.tipo === tp && ym(t.data) === m), t => t.valor), ent = m => liq + g(m, "income"), sai = m => g(m, "expense");
+    const g = (m, tp) => sum(inMonth(d.transactions, m).filter(t => t.tipo === tp), t => t.valor), ent = m => liq + g(m, "income"), sai = m => g(m, "expense");
     const mx = Math.max(1, ...ms.map(m => Math.max(ent(m), sai(m)))), cats = Object.entries(byCat(d.transactions, mo)).sort((a, b) => b[1] - a[1]);
     return html`<h1>Relatório mensal</h1><p class="m">Entradas = renda líquida estimada</p>
       <div class="g"><div class="c"><div class="m">Entradas</div><div class="k pos">${brl(ent(mo))}</div></div><div class="c"><div class="m">Saídas</div><div class="k">${brl(sai(mo))}</div></div><div class="c"><div class="m">Sobra do mês</div><div class="k">${brl(ent(mo) - sai(mo))}</div></div></div>

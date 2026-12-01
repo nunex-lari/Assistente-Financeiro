@@ -53,9 +53,9 @@ export function createApp(React, html, api, rules) {
     const isCur = mo === today().slice(0, 7), p = d.profiles[0], s = p ? salario(p) : null, ex = inMonth(d.transactions, mo).filter(t => t.tipo === "expense");
     const pend = ex.filter(t => ym(t.data) === mo);
     const gm = sum(pend, t => t.valor);
-    const bank = p ? +p.saldo_geral || 0 : 0, res = sum(d.pockets, x => x.saldo), liq = s ? s.liq : 0, pv = extras(p, mo), prev = sum(pv, e => e[1]);
+    const inc = sum(inMonth(d.transactions, mo).filter(t => t.tipo === "income"), t => t.valor), bank = p ? +p.saldo_geral || 0 : 0, res = sum(d.pockets, x => x.saldo), liq = s ? s.liq : 0, pv = extras(p, mo), prev = sum(pv, e => e[1]);
     return { isCur, liq, s, bank, res, pv, prev, pend, gm, bills: sum(pend.filter(t => !t.card_id), t => t.valor), fat: sum(pend.filter(t => t.card_id), t => t.valor),
-      free: isCur ? bank - res - gm + prev : liq + prev - gm, spent: sum(ex.filter(t => ym(t.data) === mo), t => t.valor) };
+      inc, free: liq + inc + prev - gm, spent: sum(ex.filter(t => ym(t.data) === mo), t => t.valor) };
   };
   const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
   const MesNav = ({ mk, setMk }) => { const m = ym(addM(today().slice(0, 7) + "-01", mk));
@@ -128,10 +128,10 @@ export function createApp(React, html, api, rules) {
     const cg = Object.entries(byCat(d.transactions, mo)).sort((x, y) => y[1] - x[1]), rest = sum(cg.slice(4), x => x[1]);
     const parts = [...cg.slice(0, 4), ...(rest > 0 ? [["Outros", rest]] : [])].map(([n, v], i) => [n, v, PAL[i]]);
     return html`<h1>Visão Geral</h1><p class="m">Renda, férias e 13º são estimativas</p><${MesNav} mk=${mk} setMk=${setMk}/>
-      <div class="top2"><section class="c"><div class="m">${c.isCur ? "Saldo livre para gastar" : "Sobra prevista do mês"}</div><div class=${"big" + (c.free < 0 ? " neg" : "")}>${brl(c.free)}</div><div class="m">${c.isCur ? "Saldo geral − caixinhas − todos os gastos do mês" : "Renda líquida (est.) + previsto − gastos do mês"}${c.isCur && c.prev ? " + previsto do mês" : ""}</div>
-        <div class="hrow">${c.isCur ? html`<div><span class="m">Saldo geral</span><b>${brl(c.bank)}</b></div><div><span class="m">Guardado</span><b>${brl(c.res)}</b></div>` : html`<div><span class="m">Renda líquida (est.)</span><b>${brl(c.liq)}</b></div><div><span class="m">Gastos do mês</span><b>${brl(c.spent)}</b></div>`}<div><span class="m">Previsto no mês</span><b>${brl(c.prev)}</b></div></div></section>
+      <div class="top2"><section class="c"><div class="m">Saldo livre do mês</div><div class=${"big" + (c.free < 0 ? " neg" : "")}>${brl(c.free)}</div><div class="m">Vale + salário (est.) + renda extra + previsto − todos os gastos do mês. Só fica negativo se o que você recebe no mês não cobrir os gastos.</div>
+        <div class="hrow"><div><span class="m">Renda líquida (est.)</span><b>${brl(c.liq)}</b></div><div><span class="m">Renda extra</span><b>${brl(c.inc)}</b></div><div><span class="m">Previsto no mês</span><b>${brl(c.prev)}</b></div></div></section>
         <section class="c hero2"><div class="m">Renda líquida (est.)</div><div class="big2">${brl(c.liq)}</div><div class="m">${p ? "Calculada em Minha conta" : "Cadastre em Minha conta"}</div></section></div>
-      <h2 class="sec">Resumo do mês</h2><div class="g">${K("Gastos do mês", c.spent, "Sem caixinhas nem fatura paga")}${K("Gastos fora do cartão", c.bills, "Descontados do saldo livre")}${K("Gastos no cartão", c.fat, "Limite do cartão não é saldo")}</div>
+      <h2 class="sec">Resumo do mês</h2><div class="g">${K("Saldo geral", c.bank, "Informado em Minha conta")}${K("Guardado", c.res, "Caixinhas")}${K("Gastos do mês", c.spent, "Sem caixinhas nem fatura paga")}${K("Gastos fora do cartão", c.bills, "Descontados do saldo livre")}${K("Gastos no cartão", c.fat, "Limite do cartão não é saldo")}</div>
       <h2 class="sec">Pagamentos e vencimentos</h2>
       <div class="g2"><div class="c"><h2>Gastos por categoria</h2>${parts.length ? html`<${Donut} parts=${parts} total=${c.spent} label="Gastos do mês"/><div>${parts.map(([n, v, col]) => html`<div class="r" key=${n}><span><i class="dot" style=${{ background: col }}></i>${n}</span><b>${brl(v)}</b></div>`)}</div>` : html`<p class="m empty">Sem gastos neste mês.</p>`}</div>
         <div class="c"><h2>Quanto pagar em cada dia de pagamento</h2>${!s ? html`<p class="m">Cadastre o vínculo em Minha conta.</p>` : pd.map(([l, rec, pag]) => html`<div class="pd" key=${l}><div class="r" style=${{ border: 0, padding: 0 }}><b>${l}</b><span>sobra <b class=${rec - pag < 0 ? "neg" : "pos"}>${brl(rec - pag)}</b></span></div>${bar(pag, rec)}<div class="m">Recebe ${brl(rec)} · a pagar ${brl(pag)}</div></div>`)}</div>
@@ -158,15 +158,19 @@ export function createApp(React, html, api, rules) {
   }
   const FO = d => { const s = d.profiles[0] && (d.profiles[0].regime || "CLT") === "CLT" && d.profiles[0].pagamento_dividido === "sim"; return ["fonte", "Pagar com", s ? [["vale", "Vale (1º pagamento)"], ["salario", "Salário (2º pagamento)"]] : [["salario", "Salário"]]]; };
   const GF = d => [["descricao", "Descrição"], ["valor", "Valor", "m"], ["natureza", "Natureza", ["Fixo", "Variável"]], ["categoria", "Categoria"], ["data", "Data", "d"], ["card_id", "Cartão", "@cards"], FO(d)];
+  const IF = [["descricao", "Descrição da renda extra"], ["valor", "Valor", "m"], ["data", "Data", "d"]];
   function Gastos({ d, reload, mk, setMk }) {
     const mo = ym(addM(today().slice(0, 7) + "-01", mk)), tx = d.transactions;
     const rows = inMonth(tx, mo).filter(t => t.tipo === "expense" && !t.group_id).sort((x, y) => x.data < y.data ? 1 : -1);
+    const inc = inMonth(tx, mo).filter(t => t.tipo === "income").sort((x, y) => x.data < y.data ? 1 : -1);
     const GRP = [["fixo", "Gastos fixos", t => t.natureza === "Fixo", "gfix"], ["var", "Gastos variáveis", t => t.natureza !== "Fixo", "gvar"]];
     return html`<h1>Gastos</h1><p class="m">Todo gasto registrado é descontado do saldo livre do mês dele, sem diferença entre conta paga e a pagar. Gastos fixos valem em todos os meses a partir do mês em que foram cadastrados, sem precisar lançar de novo: editar ou excluir um gasto fixo vale para todos os meses.</p>
       <${MesNav} mk=${mk} setMk=${setMk}/>
       <div class="c tot2"><div><div class="m">Total dos gastos do mês</div><div class="k">${brl(sum(rows, t => t.valor))}</div></div><div class="m">${rows.length} gasto(s) · fixos e variáveis somados juntos</div></div>
       <${Crud} key=${mo} grp=${GRP} table="transactions" f=${GF(d)} rows=${rows} d=${d} reload=${reload} defaults=${{ natureza: "Variável", data: mk === 0 ? today() : mo + "-01", fonte: "salario" }} ins=${{ tipo: "expense", status: "pending", recorrencia: "none" }}
-     />`;
+     />
+      <h2 class="sec">Renda extra do mês</h2><p class="m">Freelas, bônus, vendas ou qualquer entrada além do salário. O valor é somado ao saldo livre do mês escolhido.</p>
+      <${Crud} key=${"inc" + mo} table="transactions" f=${IF} rows=${inc} d=${d} reload=${reload} defaults=${{ data: mk === 0 ? today() : mo + "-01" }} ins=${{ tipo: "income", status: "paid", recorrencia: "none" }}/>`;
   }
   const PP = d => [["descricao", "Compra"], ["total", "Valor total", "m"], ["n", "Parcelas", "n"], ["data", "1ª parcela", "d"], ["categoria", "Categoria"], ["card_id", "Cartão", "@cards"], FO(d)];
   function Parc({ d, reload }) {
@@ -232,7 +236,7 @@ export function createApp(React, html, api, rules) {
       <div class="c"><h2>Entradas x gastos (6 meses)</h2><div class="bars">${ms.map(m => html`<div key=${m}><i style=${{ height: 150 * ent(m) / mx + "px", background: "#7cb4fb" }}></i><i style=${{ height: 150 * sai(m) / mx + "px", background: "#a58bfa" }}></i><div class="m">${m.slice(5)}/${m.slice(2, 4)}</div></div>`)}</div><p class="m">Azul: entradas · Roxo: gastos</p></div>
       <div class="c"><h2>Gastos por categoria</h2>${cats.length > 0 && html`<${Donut} parts=${cats.slice(0, 5).map(([n, v], i) => [n, v, PAL[i]])} total=${sai(mo)} label="Gastos"/>`}${cats.map(([c, x]) => html`<div key=${c}><div class="r" style=${{ border: 0, padding: 0 }}><span>${c}</span><span>${brl(x)}</span></div>${bar(x, cats[0][1])}</div>`)}${!cats.length && html`<p class="m">Sem gastos no mês.</p>`}</div>`;
   }
-  const PF = [["regime", "Vínculo", ["CLT", "PJ", "Autônomo"]], ["empresa", "Empresa / cliente"], ["admissao", "Admissão ou início", "d"], ["bruto", "Salário bruto / faturamento mensal", "m"], ["saldo_geral", "Saldo geral (seu dinheiro no início do mês)", "m"],
+  const PF = [["regime", "Vínculo", ["CLT", "PJ", "Autônomo"]], ["empresa", "Empresa / cliente"], ["admissao", "Admissão ou início", "d"], ["bruto", "Salário bruto / faturamento mensal", "m"], ["saldo_geral", "Saldo geral (informativo: seu dinheiro hoje)", "m"],
     ["pagamento_dividido", "Receber salário dividido?", [["nao", "Não, pagamento único"], ["sim", "Sim: vale + salário"]]], ["vale_dia", "Dia do vale (1º pagamento)", "n"], ["vale_pct", "Vale: % do salário bruto", "n"],
     ["recebimento_dia", "Dia do salário (2º pagamento, com descontos)", "n"], ["vt_pct", "Desconto de VT (%)", "n"], ["vr_pct", "Desconto de VR (%)", "n"], ["va_pct", "Desconto de VA (%)", "n"], ["descontos", "Outros descontos (R$)", "m"], ["dependentes", "Dependentes", "n"],
     ["ferias_inicio", "Início das férias", "d"], ["ferias_fim", "Fim das férias", "d"], ["somar_ferias", "Somar o 1/3 das férias ao saldo livre?", [["sim", "Sim"], ["nao", "Não"]]], ["somar_13", "Somar o 13º ao saldo livre?", [["sim", "Sim"], ["nao", "Não"]]], ["imposto_pct", "Imposto PJ/autônomo (%)", "n"], ["despesas_prof", "Despesas profissionais", "m"], ["reserva_pct", "Reserva financeira (%)", "n"]];

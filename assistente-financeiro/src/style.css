@@ -76,3 +76,5 @@ h1{font-weight:800;letter-spacing:-.025em}h1+.m{font-size:14.5px;color:var(--mu)
 .gvar .gh{background:var(--sky2);color:#1e3a8a}.gvar .gh b::before{background:var(--bl)}
 .grp .sc{padding:0 14px 6px}.grp .empty{padding:14px 0}
 @media(max-width:820px){.k{font-size:22px}.grp .sc{padding:10px 10px 2px}.gh{padding:10px 14px}}
+
+.hrow{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}

@@ -77,7 +77,7 @@ export function createApp(React, html, api, rules) {
   }
   const clean = (fields, v) => { const r = {}; fields.forEach(([k, , t]) => { const x = v[k]; r[k] = x === "" || x == null ? null : (t === "m" || t === "n") ? +x : x; }); return r; };
 
-  function Crud({ table, f, rows, d, reload, defaults = {}, ins, after, onEdit, onDel, ra }) {
+  function Crud({ table, f, rows, d, reload, defaults = {}, ins, after, onEdit, onDel, grp, ra }) {
     const [v, setV] = useState(defaults), [eid, setE] = useState(null), [cd, setCd] = useState(null);
     const show = (t, x) => t === "m" ? brl(x) : t === "d" ? dt(x) : isSel(t) ? (opts(d, t).find(o => o[0] === x) || [0, x ?? "—"])[1] : (x ?? "—");
     const save = async e => {
@@ -86,12 +86,14 @@ export function createApp(React, html, api, rules) {
       setV(defaults); setE(null); reload();
     };
     const del = async id => { if (cd !== id) return setCd(id); if (onDel) await onDel(rows.find(x => x.id === id)); await api.remove(table, id); setCd(null); reload(); };
+    const th = html`<thead><tr>${f.map(([k, l]) => html`<th key=${k}>${l}</th>`)}<th></th></tr></thead>`;
+    const body = list => list.map(r => html`<tr key=${r.id}>${f.map(([k, l, t]) => html`<td key=${k} data-l=${l}>${show(t, r[k])}</td>`)}<td class="ac">${ra && ra(r)}
+        <button class="b o s" onClick=${() => { setV(r); setE(r.id); window.scrollTo(0, 0); }}>Editar</button>
+        <button class="b o s" onClick=${() => del(r.id)}>${cd === r.id ? "Confirmar?" : "Excluir"}</button></td></tr>`);
+    const tbl = list => html`<div class="sc"><table class="t rs">${th}<tbody>${body(list)}</tbody></table></div>`;
     return html`<div><form class=${"c form" + (eid ? " ed" : "")} onSubmit=${save}><h2 class="fh">${eid ? "Editando registro" : "Novo registro"}</h2>${f.map(x => html`<${Field} key=${x[0]} f=${x} v=${v} set=${setV} d=${d}/>`)}
       <button class="b">${eid ? "Salvar edição" : "Adicionar"}</button>${eid && html`<button type="button" class="b o" onClick=${() => { setV(defaults); setE(null); }}>Cancelar</button>`}</form>
-      <div class="c sc"><h2>Registros salvos (${rows.length})</h2><table class="t rs"><thead><tr>${f.map(([k, l]) => html`<th key=${k}>${l}</th>`)}<th></th></tr></thead>
-      <tbody>${rows.map(r => html`<tr key=${r.id}>${f.map(([k, l, t]) => html`<td key=${k} data-l=${l}>${show(t, r[k])}</td>`)}<td class="ac">${ra && ra(r)}
-        <button class="b o s" onClick=${() => { setV(r); setE(r.id); window.scrollTo(0, 0); }}>Editar</button>
-        <button class="b o s" onClick=${() => del(r.id)}>${cd === r.id ? "Confirmar?" : "Excluir"}</button></td></tr>`)}</tbody></table>
+      <div class="c"><h2>Registros salvos (${rows.length})</h2>${grp ? grp.map(([key, label, test, cls]) => { const list = rows.filter(test); return html`<div class=${"grp " + cls} key=${key}><div class="gh"><b>${label}</b><span class="m">${list.length} registro(s)</span></div>${list.length ? tbl(list) : html`<p class="m empty">Nenhum registro nesta seção.</p>`}</div>`; }) : tbl(rows)}
       ${!rows.length && html`<p class="m empty">Nenhum registro ainda. Use o formulário acima.</p>`}</div></div>`;
   }
   const Row = (l, v) => html`<div class="r"><span>${l}</span><b>${v}</b></div>`;
@@ -161,9 +163,11 @@ export function createApp(React, html, api, rules) {
       for (const x of nx) await api.update("transactions", x.id, { descricao: r.descricao, valor: r.valor, categoria: r.categoria, card_id: r.card_id, fonte: r.fonte });
     };
     const onDel = async t => { if (t && t.serie_id) for (const x of tx.filter(y => y.serie_id === t.serie_id && y.data > t.data)) await api.remove("transactions", x.id); };
+    const GRP = [["fixo", "Gastos fixos", t => t.natureza === "Fixo", "gfix"], ["var", "Gastos variáveis", t => t.natureza !== "Fixo", "gvar"]];
     return html`<h1>Gastos</h1><p class="m">Todo gasto registrado é descontado do saldo livre do mês dele, sem diferença entre conta paga e a pagar. Gastos fixos se repetem nos próximos 24 meses: editar ou excluir um gasto fixo vale para este mês e os seguintes.</p>
       <${MesNav} mk=${mk} setMk=${setMk}/>
-      <${Crud} key=${mo} table="transactions" f=${GF(d)} rows=${rows} d=${d} reload=${reload} defaults=${{ natureza: "Variável", data: mk === 0 ? today() : mo + "-01", fonte: "salario" }} ins=${{ tipo: "expense", status: "pending", recorrencia: "none" }}
+      <div class="c tot2"><div><div class="m">Total dos gastos do mês</div><div class="k">${brl(sum(rows, t => t.valor))}</div></div><div class="m">${rows.length} gasto(s) · fixos e variáveis somados juntos</div></div>
+      <${Crud} key=${mo} grp=${GRP} table="transactions" f=${GF(d)} rows=${rows} d=${d} reload=${reload} defaults=${{ natureza: "Variável", data: mk === 0 ? today() : mo + "-01", fonte: "salario" }} ins=${{ tipo: "expense", status: "pending", recorrencia: "none" }}
       after=${after} onEdit=${onEdit} onDel=${onDel}/>`;
   }
   const PP = d => [["descricao", "Compra"], ["total", "Valor total", "m"], ["n", "Parcelas", "n"], ["data", "1ª parcela", "d"], ["categoria", "Categoria"], ["card_id", "Cartão", "@cards"], FO(d)];

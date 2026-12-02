@@ -239,7 +239,7 @@ export function createApp(React, html, api, rules) {
     const topCat = Object.entries(cNow).filter(([k]) => !ESS.test(k)).sort((a, b) => b[1] - a[1])[0], taxa = pct(c.guard, rec), cap = c.guard + Math.max(0, c.free), alvo = rec * 0.2, falta = Math.max(0, alvo - c.guard);
     const parNext = sum(cn.pend.filter(t => t.group_id), t => t.valor), freed = sP - parNext, meses = c.gm > 0 ? c.res / c.gm : 0;
     const cutV = sFlex * (+cut || 0) / 100, metaV = +meta || Math.round(alvo / 10) * 10;
-    const N = (lv, t, x) => html`<div class=${"note " + lv} key=${t}><b>${t}</b><div class="m">${x}</div></div>`;
+    const N = (lv, t, x) => html`<div class=${"note" + (lv ? " n" + lv : "")} key=${t}><b>${t}</b><div class="m">${x}</div></div>`;
     const al = [];
     if (rec <= 0) al.push(N("y", "Cadastre sua renda", "Preencha seu vínculo e salário em Minha conta para a análise considerar quanto você recebe no mês."));
     if (c.free < 0) al.push(N("r", "O mês fecha no vermelho", "Os gastos superam o que você recebe em " + brl(-c.free) + ". Esse é o ponto mais urgente: reduza gastos flexíveis ou adie compras para o mês seguinte antes de pensar em guardar."));

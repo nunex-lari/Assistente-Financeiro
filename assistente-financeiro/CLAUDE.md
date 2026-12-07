@@ -33,6 +33,7 @@ Visão Geral · Cartões · Gastos · Parcelas · Caixinhas · Lista de compras 
 - Foco em celular: botões grandes, sem rolagem lateral.
 
 ## Publicação
+- **Firebase Hosting (novo, dez/2026):** GitHub Actions `.github/workflows/firebase-hosting.yml` (raiz do repositório) publica a cada push na `main` em https://controle-financeiro-5b6cb.web.app (também `controle-financeiro-5b6cb.firebaseapp.com`). Usa `firebase.json` (pasta `dist`, rewrite para `index.html`) e `.firebaserc`. Segredos no GitHub: `FIREBASE_SERVICE_ACCOUNT` + as quatro `VITE_FIREBASE_*`. Sem o segredo da conta de serviço, o workflow só avisa e não publica. A Vercel continua ligada em paralelo até a usuária confirmar o Firebase; depois ela desliga no painel da Vercel.
 - Repositório GitHub: `nunex-lari/Assistente-Financeiro` (branch `main`). ATENÇÃO: o app está dentro da subpasta `assistente-financeiro/` do repositório (a Vercel já está configurada assim). Não mova a estrutura sem ajustar o Root Directory na Vercel.
 - Vercel: projeto `assistente-financeiro`, deploy automático a cada push na `main`. Framework Preset: Vite. URL: https://assistente-financeiro-taupe-rho.vercel.app
 - Variáveis na Vercel (Production, tipo Config): `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`. Valores no `.env` local (não versionar; `.env.example` mostra o formato). A chave web do Firebase é pública por design; a proteção é a `firestore.rules`.

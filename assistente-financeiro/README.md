@@ -12,7 +12,10 @@ React + Vite + Firebase (Authentication + Firestore). Cada usuário acessa só o
 ## Rodar
 `npm install && npm run dev`
 
-## Publicar (GitHub + Vercel)
+## Publicar no Firebase Hosting (automático)
+A cada envio para a `main`, o GitHub Actions (`.github/workflows/firebase-hosting.yml`, na raiz do repositório) faz o build e publica em https://controle-financeiro-5b6cb.web.app. Precisa destes segredos em GitHub > Settings > Secrets and variables > Actions: `FIREBASE_SERVICE_ACCOUNT` (JSON da conta de serviço) e as quatro `VITE_FIREBASE_*`. Configuração do Hosting em `firebase.json` e `.firebaserc`. Publicação manual: `npm run build && npx firebase-tools deploy --only hosting`.
+
+## Publicar (GitHub + Vercel, antigo)
 Cadastre as quatro variáveis `VITE_FIREBASE_*` em Settings > Environment Variables na Vercel e faça o deploy (build `npm run build`, pasta `dist`). Depois, em **Firebase > Authentication > Settings > Authorized domains**, adicione o domínio do site publicado (por exemplo `seu-site.vercel.app`).
 
 Impostos: edite `src/rules.js` quando as tabelas de INSS/IRRF mudarem. Todos os valores são estimativas.

@@ -26,3 +26,5 @@ function Root() {
   return html`<${App} user=${s} auth=${auth} onSignOut=${() => signOut(fbAuth)}/>`;
 }
 createRoot(document.getElementById("root")).render(configured ? html`<${Root}/>` : html`<div class="auth"><div class="c"><h1>Configuração necessária</h1><p>Preencha as variáveis VITE_FIREBASE_* no arquivo .env (modelo em .env.example) e reinicie.</p></div></div>`);
+// Aplicativo web: registra o service worker (só no site publicado; não mexe nos dados)
+if ("serviceWorker" in navigator && import.meta.env.PROD) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));

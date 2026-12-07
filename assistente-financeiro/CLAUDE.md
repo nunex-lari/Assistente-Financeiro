@@ -8,6 +8,7 @@ App web de finanças pessoais, 100% em português do Brasil, feito para a Lariss
 - `src/main.jsx`: login/cadastro (Firebase Auth), monta o app. `src/firebase.js`: config via variáveis `VITE_FIREBASE_*`. `src/firebase-adapter.js`: `api.list/insert/update/remove` sobre Firestore, caminho `users/{uid}/{tabela}/{id}`.
 - `src/rules.js`: tabelas de INSS/IRRF 2026 (estimativas, escritas de memória; precisam ser conferidas com valores oficiais).
 - `src/style.css`: tema CLARO apenas (lavanda/azul-céu/roxo profundo, fonte Plus Jakarta Sans). Não existe modo escuro e não deve existir.
+- **Aplicativo web (PWA, dez/2026):** `public/manifest.webmanifest` (nome "Assistente Financeiro", curto "Finanças"), ícones em `public/` (roxo profundo com "R$" lavanda), `public/sw.js` registrado em `main.jsx` só em produção. O service worker guarda SOMENTE arquivos do próprio site (páginas sempre buscam a versão nova; sem internet abre a última). Nunca intercepta Firebase/Firestore nem dados. Ao mudar o sw.js, troque `CACHE` (af-v1 → af-v2).
 - `firestore.rules`: cada usuário só lê/escreve em `users/{seuUid}/**`.
 - Tabelas (coleções): profiles, cards, transactions, pockets, pocket_moves, shopping_projects, shopping_items.
 

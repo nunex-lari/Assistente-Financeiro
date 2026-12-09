@@ -13,7 +13,12 @@ App web de finanças pessoais, 100% em português do Brasil, feito para a Lariss
 - Tabelas (coleções): profiles, cards, transactions, pockets, pocket_moves, shopping_projects, shopping_items.
 
 ## Abas
-Visão Geral · Cartões · Gastos · Parcelas · Caixinhas · Lista de compras (com projetos) · Relatórios · Minha conta (vínculo, salário vale/salário, férias, 13º, renda extra). No celular as abas ficam em um botão/menu no cabeçalho.
+Visão Geral · Cartões · Gastos · Parcelas · Caixinhas · Lista de compras (com projetos) · Relatórios · Minha conta (vínculo, salário vale/salário, férias, 13º, renda extra).
+- **Visual "mais leve" (dez/2026, aprovado pela usuária via artefato https://claude.ai/artifact/KtFjgGQW2tYnZZv7JUvnc6):** no celular (≤820px) barra fixa embaixo com Início · Gastos · Caixinhas · Mais (Mais = Cartões, Parcelas, Lista de compras, Relatórios, Minha conta, Sair; subpáginas têm botão voltar). No computador, menu de pílulas no topo e conteúdo centralizado (max 760px).
+- Início: saldo livre em destaque + Entrou/Gastou/Guardou; "Como é calculado?" recolhido; 3 resumos + "Ver mais" (demais valores, faturas, vale/salário, previstos); Dias de pagamento; Onde foi o dinheiro (barras). "Próximos vencimentos" foi retirado do Início a pedido da usuária. O filtro de gastos fica na aba Gastos (etiquetas; categoria/cartão atrás de "Categoria e cartão").
+- Listas compactas (componente `Crud`): toque no registro → Editar/Excluir (excluir pede confirmação). Formulários abrem em painel (`Sheet`) pelo botão "+ Novo ..." (FAB); campos secundários em "Mais opções". Selects com até 3 opções viram botões segmentados.
+- Relatórios e Minha conta em blocos recolhíveis (`Fold`). Textos explicativos em "Como funciona?" (`Info`).
+- Responsivo: abaixo de 430px valores lado a lado viram linhas; nada pode sair da tela nem do quadro.
 
 ## Regras de negócio (NÃO quebrar)
 - **Saldo livre do mês** = salário líquido (est.) + renda extra do mês + previsto (13º/1/3 de férias, se ligados em Minha conta) − TODOS os gastos do mês − dinheiro guardado nas caixinhas no mês. Só fica negativo se o que se recebe no mês não cobre os gastos.
